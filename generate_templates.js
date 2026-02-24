@@ -1,0 +1,886 @@
+const fs = require('fs');
+const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, Header, Footer,
+  AlignmentType, LevelFormat, HeadingLevel, BorderStyle, WidthType, ShadingType,
+  VerticalAlign, PageNumber, PageBreak, TableOfContents } = require('docx');
+
+// ==================== 通用配置 ====================
+const FONT = "KaiTi";
+const FONT_EN = "Times New Roman";
+const C = { // 配色
+  primary: "003366", secondary: "336699", accent: "0066CC",
+  gold: "C5922E", red: "CC3333", green: "2D7D46",
+  text: "333333", muted: "888888", light: "E8F0F8", white: "FFFFFF",
+  headerBg: "003366", rowEven: "F2F7FB", rowOdd: "FFFFFF"
+};
+const W = 9360; // A4可用宽度(DXA) with 1" margins
+const bdr = { style: BorderStyle.SINGLE, size: 1, color: "CCCCCC" };
+const borders = { top: bdr, bottom: bdr, left: bdr, right: bdr };
+const noBorder = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
+const noBorders = { top: noBorder, bottom: noBorder, left: noBorder, right: noBorder };
+
+// ==================== 通用样式定义 ====================
+function baseStyles() {
+  return {
+    default: { document: { run: { font: FONT, size: 24, color: C.text } } },
+    paragraphStyles: [
+      { id: "Title", name: "Title", basedOn: "Normal",
+        run: { size: 52, bold: true, color: C.primary, font: FONT },
+        paragraph: { spacing: { before: 600, after: 300 }, alignment: AlignmentType.CENTER } },
+      { id: "Heading1", name: "Heading 1", basedOn: "Normal", next: "Normal", quickFormat: true,
+        run: { size: 32, bold: true, color: C.primary, font: FONT },
+        paragraph: { spacing: { before: 360, after: 200 }, outlineLevel: 0 } },
+      { id: "Heading2", name: "Heading 2", basedOn: "Normal", next: "Normal", quickFormat: true,
+        run: { size: 28, bold: true, color: C.secondary, font: FONT },
+        paragraph: { spacing: { before: 240, after: 160 }, outlineLevel: 1 } },
+      { id: "Heading3", name: "Heading 3", basedOn: "Normal", next: "Normal", quickFormat: true,
+        run: { size: 26, bold: true, color: C.accent, font: FONT },
+        paragraph: { spacing: { before: 200, after: 120 }, outlineLevel: 2 } },
+    ]
+  };
+}
+
+function numbering() {
+  return { config: [
+    { reference: "bullets", levels: [{ level: 0, format: LevelFormat.BULLET, text: "\u2022",
+      alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: 720, hanging: 360 } } } }] },
+    { reference: "nums", levels: [{ level: 0, format: LevelFormat.DECIMAL, text: "%1.",
+      alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: 720, hanging: 360 } } } }] },
+  ]};
+}
+
+// ==================== 辅助函数 ====================
+function txt(text, opts = {}) {
+  return new TextRun({ text, font: FONT, size: opts.size || 24, color: opts.color || C.text,
+    bold: opts.bold, italics: opts.italic, ...opts });
+}
+function para(texts, opts = {}) {
+  const children = Array.isArray(texts) ? texts : [txt(texts)];
+  return new Paragraph({ children, alignment: opts.align, spacing: opts.spacing,
+    indent: opts.indent, ...opts });
+}
+function h1(text) { return new Paragraph({ heading: HeadingLevel.HEADING_1, children: [txt(text, { size: 32, bold: true, color: C.primary })] }); }
+function h2(text) { return new Paragraph({ heading: HeadingLevel.HEADING_2, children: [txt(text, { size: 28, bold: true, color: C.secondary })] }); }
+function h3(text) { return new Paragraph({ heading: HeadingLevel.HEADING_3, children: [txt(text, { size: 26, bold: true, color: C.accent })] }); }
+function bullet(text) { return new Paragraph({ numbering: { reference: "bullets", level: 0 }, children: [txt(text)] }); }
+function space(h = 100) { return para("", { spacing: { before: h, after: h } }); }
+function pageBreak() { return new Paragraph({ children: [new PageBreak()] }); }
+
+function headerFooter(title) {
+  return {
+    headers: { default: new Header({ children: [
+      para([txt(title, { size: 18, color: C.muted, italic: true })], { align: AlignmentType.RIGHT })
+    ] }) },
+    footers: { default: new Footer({ children: [
+      new Paragraph({ alignment: AlignmentType.CENTER, children: [
+        txt("第 ", { size: 18, color: C.muted }),
+        new TextRun({ children: [PageNumber.CURRENT], font: FONT, size: 18, color: C.muted }),
+        txt(" 页  共 ", { size: 18, color: C.muted }),
+        new TextRun({ children: [PageNumber.TOTAL_PAGES], font: FONT, size: 18, color: C.muted }),
+        txt(" 页", { size: 18, color: C.muted }),
+      ] })
+    ] }) }
+  };
+}
+
+function makeCell(text, opts = {}) {
+  const w = opts.width || Math.floor(W / 2);
+  return new TableCell({
+    borders, width: { size: w, type: WidthType.DXA },
+    verticalAlign: VerticalAlign.CENTER,
+    shading: opts.shading ? { fill: opts.shading, type: ShadingType.CLEAR } : undefined,
+    children: [new Paragraph({
+      alignment: opts.align || AlignmentType.CENTER,
+      children: [txt(String(text), { size: opts.fontSize || 22, bold: opts.bold, color: opts.fontColor || C.text })]
+    })]
+  });
+}
+
+function makeTable(headers, rows, colWidths) {
+  const cw = colWidths || headers.map(() => Math.floor(W / headers.length));
+  const headerRow = new TableRow({ tableHeader: true, children: headers.map((h, i) =>
+    makeCell(h, { width: cw[i], shading: C.headerBg, fontColor: C.white, bold: true, fontSize: 22 })
+  ) });
+  const dataRows = rows.map((row, ri) => new TableRow({ children: row.map((cell, ci) =>
+    makeCell(cell, { width: cw[ci], shading: ri % 2 === 0 ? C.rowEven : C.rowOdd, fontSize: 22 })
+  ) }));
+  return new Table({ columnWidths: cw, rows: [headerRow, ...dataRows],
+    margins: { top: 60, bottom: 60, left: 120, right: 120 } });
+}
+
+function cover(title, subtitle, clientName, date, advisor) {
+  return [
+    space(1200),
+    para([txt("━".repeat(30), { size: 20, color: C.gold })], { align: AlignmentType.CENTER }),
+    space(200),
+    para([txt(title, { size: 52, bold: true, color: C.primary })], { align: AlignmentType.CENTER }),
+    space(100),
+    para([txt(subtitle, { size: 28, color: C.secondary })], { align: AlignmentType.CENTER }),
+    space(400),
+    para([txt("━".repeat(30), { size: 20, color: C.gold })], { align: AlignmentType.CENTER }),
+    space(300),
+    para([txt(`客户姓名：${clientName}`, { size: 24, color: C.text })], { align: AlignmentType.CENTER }),
+    para([txt(`报告日期：${date}`, { size: 24, color: C.text })], { align: AlignmentType.CENTER }),
+    para([txt(`专属顾问：${advisor}`, { size: 24, color: C.text })], { align: AlignmentType.CENTER }),
+    space(600),
+    para([txt("本报告仅供参考，不构成任何投资或保险购买建议", { size: 18, color: C.muted, italic: true })], { align: AlignmentType.CENTER }),
+  ];
+}
+
+// ==================== 模板A: 标准普尔四象限 ====================
+function genTemplateA() {
+  const content = [
+    ...cover("家庭财务健康诊断报告", "标准普尔四象限资产配置模型", "张建国 先生 / 王丽华 女士", "2026年2月18日", "李明远"),
+    pageBreak(),
+    new TableOfContents("目    录", { hyperlink: true, headingStyleRange: "1-3" }),
+    pageBreak(),
+
+    h1("一、家庭基本信息"),
+    makeTable(["项目", "张建国（先生）", "王丽华（女士）"],
+      [["年龄", "42岁", "39岁"], ["职业", "私营企业主", "外资企业高管"],
+       ["年收入", "180万元", "85万元"], ["健康状况", "良好（轻度脂肪肝）", "良好"]],
+      [2000, 3680, 3680]),
+    space(),
+    h2("1.1 家庭成员"),
+    bullet("子女：张思远（男，12岁，初一，计划出国留学）"),
+    bullet("子女：张思琪（女，7岁，小学二年级）"),
+    bullet("父母：张父（71岁，高血压），张母（68岁，健康）"),
+    space(),
+    h2("1.2 家庭收支概况"),
+    makeTable(["项目", "金额（万元/年）", "占比"],
+      [["家庭总收入", "265", "100%"], ["日常生活开支", "48", "18.1%"],
+       ["子女教育费用", "25", "9.4%"], ["房贷还款", "36", "13.6%"],
+       ["父母赡养费", "12", "4.5%"], ["保险保费", "8.5", "3.2%"],
+       ["年度结余", "135.5", "51.1%"]], [3120, 3120, 3120]),
+    pageBreak(),
+
+    h1("二、四象限资产诊断"),
+    h2("2.1 资产全景"),
+    makeTable(["象限", "建议占比", "当前金额（万元）", "当前占比", "诊断"],
+      [["日常开销账户", "10%", "35", "2.6%", "偏低，需补充"],
+       ["风险保障账户", "20%", "85", "6.3%", "严重不足"],
+       ["投资增值账户", "30%", "680", "50.4%", "占比过高"],
+       ["稳健收益账户", "40%", "550", "40.7%", "基本达标"]],
+      [1800, 1500, 2000, 1500, 2560]),
+    space(),
+    para([txt("家庭总资产：1,350万元", { size: 26, bold: true, color: C.primary })], { align: AlignmentType.CENTER }),
+    space(),
+    h2("2.2 各象限详细分析"),
+    h3("象限一：日常开销账户（当前2.6%，建议10%）"),
+    bullet("当前状况：活期存款35万，仅覆盖约4.4个月家庭开支"),
+    bullet("建议调整：补充至135万（6个月家庭总支出），配置货币基金+银行T+0理财"),
+    bullet("风险提示：流动性储备不足，遇突发事件可能被迫变现投资"),
+    space(),
+    h3("象限二：风险保障账户（当前6.3%，建议20%）"),
+    bullet("当前状况：仅有基础社保+1份定期寿险（保额100万）+少量医疗险"),
+    bullet("保障缺口：寿险缺口约540万（=负债280万+5年家庭支出648万-现有100万）"),
+    bullet("重疾缺口：建议保额133-222万（3-5倍年收入），当前为0"),
+    bullet("建议调整：年保费预算增至25万（年收入9.5%），补充定寿+重疾+高端医疗"),
+    space(),
+    h3("象限三：投资增值账户（当前50.4%，建议30%）"),
+    bullet("当前状况：股票230万+私募基金200万+企业股权250万"),
+    bullet("风险提示：集中度过高，企业股权流动性极差，股票波动风险大"),
+    bullet("建议调整：逐步降至30%，将部分收益转入稳健账户"),
+    space(),
+    h3("象限四：稳健收益账户（当前40.7%，建议40%）"),
+    bullet("当前状况：银行理财300万+国债50万+房产200万（自住不计入）"),
+    bullet("评估：基本达标，建议增配年金险和教育金保险"),
+    pageBreak(),
+
+    h1("三、保障规划建议"),
+    makeTable(["险种", "被保险人", "建议保额/额度", "预估年保费", "优先级"],
+      [["定期寿险", "张建国", "500万", "1.2万", "紧急"],
+       ["终身重疾险", "张建国", "150万", "5.8万", "紧急"],
+       ["终身重疾险", "王丽华", "100万", "3.6万", "紧急"],
+       ["百万医疗险", "全家", "400万/年", "0.8万", "高"],
+       ["教育金年金", "张思远", "100万（总）", "8万", "高"],
+       ["意外伤害险", "张建国", "200万", "0.3万", "中"]],
+      [1500, 1500, 2000, 1800, 2560]),
+    space(),
+    para([txt("建议年保费合计：约19.7万元，占家庭年收入7.4%", { size: 24, bold: true, color: C.accent })]),
+    pageBreak(),
+
+    h1("四、行动计划"),
+    h2("4.1 近期（1-3个月）"),
+    bullet("补充日常开销账户至6个月家庭支出水平"),
+    bullet("为张建国先生投保定期寿险500万+终身重疾险150万"),
+    bullet("为王丽华女士投保终身重疾险100万"),
+    space(),
+    h2("4.2 中期（3-6个月）"),
+    bullet("全家配置百万医疗险"),
+    bullet("启动教育金年金计划（张思远出国留学储备）"),
+    bullet("逐步降低股票仓位，转移至稳健收益产品"),
+    space(),
+    h2("4.3 长期（6-12个月）"),
+    bullet("考虑保险金信托，实现资产隔离和定向传承"),
+    bullet("企业股权与家庭资产风险隔离规划"),
+    bullet("建立家庭应急基金自动补充机制"),
+    pageBreak(),
+
+    h1("五、跟踪服务计划"),
+    makeTable(["时间节点", "服务内容", "备注"],
+      [["每季度", "保单检视，确认保障有效", "电话/面谈"],
+       ["每半年", "资产配置回顾，四象限再平衡", "面谈"],
+       ["每年", "家庭财务全面体检", "出具年度报告"],
+       ["重大事件", "婚育、购房、创业等及时调整", "随时响应"]],
+      [2000, 4800, 2560]),
+    space(),
+
+    h1("六、免责声明"),
+    para("本报告基于客户提供的信息和专业分析模型生成，所有数据和建议仅供参考。具体产品配置请咨询持证专业顾问。市场环境变化可能影响分析结论的适用性，建议定期更新。"),
+    space(),
+    para("数据来源：2024胡润财富报告、标准普尔家庭资产配置研究、中国银保监会公开数据。", { indent: { left: 0 } }),
+  ];
+
+  return new Document({ styles: baseStyles(), numbering: numbering(),
+    sections: [{ properties: { page: { margin: { top: 1440, right: 1440, bottom: 1440, left: 1440 } } },
+      ...headerFooter("家庭财务健康诊断报告"), children: content }] });
+}
+
+// ==================== 模板B: 招行"人-家-企-社"四维模型 ====================
+function genTemplateB() {
+  const content = [
+    ...cover("高净值客户综合财富诊断报告", "「人 · 家 · 企 · 社」四维分析模型", "沈世钧 先生", "2026年2月18日", "王经理 · 恒信财富管理中心"),
+    pageBreak(),
+    new TableOfContents("目    录", { hyperlink: true, headingStyleRange: "1-3" }),
+    pageBreak(),
+
+    h1("一、客户画像总览"),
+    makeTable(["维度", "核心特征", "风险等级"],
+      [["个人（人）", "48岁，上市公司创始人，年薪+分红2,130万", "中"],
+       ["家庭（家）", "妻子45岁全职，子女3人（留学/高中/初中），父母需赡养", "高"],
+       ["企业（企）", "集团年营收8.5亿，对外担保3.2亿，股权质押1.8亿", "高"],
+       ["社会（社）", "市政协委员，慈善基金会理事", "低"]],
+      [1500, 5000, 2860]),
+    space(),
+    para([txt("综合风险评级：", { bold: true }), txt("较高", { bold: true, color: C.red, size: 28 }),
+      txt(" — 企业经营风险向家庭传导路径明显", { color: C.muted })]),
+    pageBreak(),
+
+    h1("二、个人维度分析（人）"),
+    h2("2.1 健康与生活品质"),
+    bullet("体检报告：血脂偏高、颈椎劳损，建议年度深度体检"),
+    bullet("生活方式：高强度工作，年均出差120天，运动不足"),
+    bullet("风险偏好评估：中等偏积极（可承受15-20%波动）"),
+    space(),
+    h2("2.2 个人资产概览"),
+    makeTable(["资产类别", "金额（万元）", "占比", "流动性"],
+      [["现金及存款", "2,000", "3.5%", "高"],
+       ["股票（A股+港股）", "3,300", "5.8%", "高"],
+       ["银行理财/信托", "8,000", "14.0%", "中"],
+       ["私募股权基金", "5,000", "8.8%", "低"],
+       ["房产（3套）", "12,000", "21.1%", "低"],
+       ["企业股权（集团60%）", "25,000", "43.9%", "极低"],
+       ["其他（收藏品等）", "1,700", "3.0%", "低"]],
+      [2500, 2200, 1500, 3160]),
+    space(),
+    para([txt("个人总资产：约57,000万元  |  负债：4,200万  |  净资产：52,800万", { size: 24, bold: true, color: C.primary })], { align: AlignmentType.CENTER }),
+    pageBreak(),
+
+    h1("三、家庭维度分析（家）"),
+    h2("3.1 家庭成员结构"),
+    makeTable(["成员", "年龄", "状况", "关键需求"],
+      [["妻子 林婉清", "45岁", "全职太太，家族企业背景", "独立资产保全"],
+       ["长子 沈卓文", "22岁", "英国伦敦大学研究生", "海外生活+创业启动金"],
+       ["次女 沈卓瑶", "17岁", "国际高中，计划赴美", "教育金+生活保障"],
+       ["三子 沈卓轩", "14岁", "初中，学业优异", "教育储备"],
+       ["母亲", "76岁", "高血压+糖尿病", "高端养老+医疗"],
+       ["父亲", "已故", "—", "遗产处理已完成"]],
+      [1800, 1200, 2500, 3860]),
+    space(),
+    h2("3.2 家庭年度开支"),
+    makeTable(["支出项目", "金额（万元/年）", "备注"],
+      [["家庭日常运营", "150", "含管家、司机、家庭旅行"],
+       ["子女教育（境外）", "300", "三子女国际教育"],
+       ["母亲高端养老社区", "60", "含医疗护理"],
+       ["房产维护+物业", "40", "三套房产"],
+       ["保险保费", "120", "含企业高管险"],
+       ["其他（交际/慈善）", "80", "—"]],
+      [3000, 2500, 3860]),
+    space(),
+    para([txt("家庭年度总支出：约750万元", { size: 24, bold: true, color: C.primary })]),
+    space(),
+    h2("3.3 婚姻与传承风险"),
+    bullet("核心风险：夫妻共同财产未做明确隔离，如发生婚变，企业股权面临分割"),
+    bullet("子女风险：长子即将步入婚姻，大额赠与缺乏保护机制"),
+    bullet("建议：通过家族信托+保险金信托实现定向传承，避免二代婚变析产"),
+    pageBreak(),
+
+    h1("四、企业维度分析（企）"),
+    h2("4.1 企业经营概况"),
+    makeTable(["指标", "数据", "行业参考", "评价"],
+      [["年营收", "8.5亿", "同行均值6亿", "良好"],
+       ["净利润率", "12%", "行业均值8%", "优秀"],
+       ["资产负债率", "58%", "行业均值55%", "偏高"],
+       ["对外担保", "3.2亿", "建议<净资产30%", "超标"],
+       ["股权质押", "1.8亿", "建议<持股20%", "警戒线"]],
+      [2000, 1800, 2000, 3560]),
+    space(),
+    h2("4.2 企业风险传导路径"),
+    bullet("路径一：对外担保 → 代偿风险 → 个人资产被追索"),
+    bullet("路径二：股权质押 → 股价下跌 → 被迫补仓/平仓 → 丧失控制权"),
+    bullet("路径三：企业债务 → 连带责任 → 家庭资产冻结"),
+    space(),
+    para([txt("核心建议：", { bold: true }), txt("尽快将家庭核心资产（尤其是子女教育金和母亲养老金）通过信托隔离于企业风险之外。信托架构须在资产「干净」时设立，不可事后补救。", { color: C.red })]),
+    pageBreak(),
+
+    h1("五、社会维度分析（社）"),
+    h2("5.1 社会身份与声誉"),
+    bullet("身份：市政协委员、行业协会副会长"),
+    bullet("慈善：已设立教育公益基金，年捐赠约50万"),
+    bullet("风险：公众人物形象，财务纠纷可能引发声誉损失"),
+    space(),
+    h2("5.2 税务合规"),
+    bullet("CRS影响：子女海外账户需申报，确保合规"),
+    bullet("个税规划：高管薪酬与企业分红的税负优化空间"),
+    bullet("慈善抵税：公益捐赠的税前扣除充分利用"),
+    pageBreak(),
+
+    h1("六、综合建议与行动路线"),
+    h2("6.1 紧急事项（1个月内）"),
+    bullet("完成家庭核心资产的风险隔离评估"),
+    bullet("为母亲增配高端医疗险（趁目前可承保）"),
+    bullet("检视对外担保合同，评估代偿风险"),
+    space(),
+    h2("6.2 重要事项（1-3个月）"),
+    bullet("设立保险金信托（保单2.0模式），实现保险资产隔离"),
+    bullet("为长子婚前设立专项信托，保护家族资产"),
+    bullet("优化企业股权结构，降低个人连带风险"),
+    space(),
+    h2("6.3 持续推进（3-12个月）"),
+    bullet("构建家族信托架构（家族信托+保险金信托+家庭服务信托）"),
+    bullet("制定家族治理章程，明确传承规则"),
+    bullet("启动子女财商教育和家族文化传承计划"),
+    pageBreak(),
+
+    h1("七、免责声明与数据来源"),
+    para("本报告基于客户口述信息及公开市场数据，通过专业分析模型生成。报告中的建议仅供决策参考，不构成任何具有法律约束力的承诺。"),
+    space(),
+    para("数据来源：2024胡润财富报告、招商银行×贝恩《中国私人财富报告》、中国银保监会公开数据。"),
+  ];
+
+  return new Document({ styles: baseStyles(), numbering: numbering(),
+    sections: [{ properties: { page: { margin: { top: 1440, right: 1440, bottom: 1440, left: 1440 } } },
+      ...headerFooter("高净值客户综合财富诊断报告"), children: content }] });
+}
+
+// ==================== 模板C: UBS全球家族办公室报告 ====================
+function genTemplateC() {
+  const content = [
+    ...cover("Family Wealth Advisory Report", "家族财富管理顾问报告  |  Global Family Office Model", "THE CHEN FAMILY", "February 18, 2026", "Senior Wealth Advisor  陈国华"),
+    pageBreak(),
+    new TableOfContents("Table of Contents  |  目录", { hyperlink: true, headingStyleRange: "1-3" }),
+    pageBreak(),
+
+    h1("Executive Dashboard  |  管理仪表盘"),
+    makeTable(["Key Metric  关键指标", "Value  数值", "Change  变动"],
+      [["Total Net Worth  家族净资产", "USD 85.2M（约6.1亿人民币）", "+4.2% YoY"],
+       ["Liquid Assets  流动性资产", "USD 28.6M（约2.1亿人民币）", "+8.1% YoY"],
+       ["Total Liabilities  负债总额", "USD 12.3M（约8,800万人民币）", "-5.6% YoY"],
+       ["Annual Income  年度收入", "USD 6.8M（约4,900万人民币）", "+2.3% YoY"],
+       ["Investment Return  投资回报", "8.7% TWR", "vs Benchmark 7.2%"],
+       ["Risk Score  风险评分", "6.2/10（中等偏高）", "Stable"]],
+      [3200, 3800, 2360]),
+    pageBreak(),
+
+    h1("Section 1: Asset Allocation Analysis  资产配置分析"),
+    h2("1.1 Current vs Target Allocation  现状与目标对比"),
+    makeTable(["Asset Class  资产类别", "Current %", "Target %", "Deviation  偏差", "Action  建议"],
+      [["Equities  权益类", "42%", "35%", "+7%", "Reduce  减持"],
+       ["Fixed Income  固收类", "18%", "25%", "-7%", "Increase  增持"],
+       ["Real Estate  不动产", "22%", "20%", "+2%", "Hold  持有"],
+       ["Alternatives  另类", "12%", "15%", "-3%", "Increase  增持"],
+       ["Cash & Equivalents  现金", "6%", "5%", "+1%", "Hold  持有"]],
+      [2400, 1400, 1400, 1400, 2760]),
+    space(),
+    h2("1.2 Geographic Exposure  地域分布"),
+    makeTable(["Region  区域", "Allocation  配置", "Benchmark  基准", "Note  备注"],
+      [["Greater China  大中华", "48%", "30%", "Home bias, consider reducing  本土偏好，建议降低"],
+       ["North America  北美", "22%", "30%", "Underweight  低配"],
+       ["Europe  欧洲", "15%", "20%", "Underweight  低配"],
+       ["Asia Pacific  亚太", "10%", "15%", "Slightly under  略低"],
+       ["Others  其他", "5%", "5%", "On target  达标"]],
+      [2200, 1800, 1800, 3560]),
+    pageBreak(),
+
+    h1("Section 2: Portfolio Performance  组合绩效"),
+    h2("2.1 Time-Weighted Returns  时间加权收益"),
+    makeTable(["Period  周期", "Portfolio  组合", "Benchmark  基准", "Alpha  超额", "Ranking  排名"],
+      [["YTD 2026", "+2.1%", "+1.8%", "+0.3%", "Top 40%"],
+       ["1-Year", "+8.7%", "+7.2%", "+1.5%", "Top 30%"],
+       ["3-Year Annualized", "+6.2%", "+5.8%", "+0.4%", "Top 45%"],
+       ["5-Year Annualized", "+7.8%", "+6.5%", "+1.3%", "Top 25%"],
+       ["Since Inception", "+9.1%", "+7.0%", "+2.1%", "Top 20%"]],
+      [2200, 1800, 1800, 1600, 1960]),
+    space(),
+    h2("2.2 Attribution Analysis  归因分析"),
+    bullet("Equity Selection  个股选择贡献 +1.8%（科技板块超额显著）"),
+    bullet("Asset Allocation  资产配置贡献 -0.3%（固收低配拖累）"),
+    bullet("Currency Effect  汇率影响 +0.2%（美元升值受益）"),
+    bullet("Fee Impact  费用影响 -0.2%（管理费+绩效费）"),
+    pageBreak(),
+
+    h1("Section 3: Liquidity & Risk Management  流动性与风险"),
+    h2("3.1 Liquidity Tier Analysis  流动性分层"),
+    makeTable(["Tier  层级", "Description  说明", "Amount (USD M)", "% of NAV"],
+      [["Tier 1: Immediate  即时", "Cash, MMF, T-bills（现金类）", "8.2", "9.6%"],
+       ["Tier 2: Short-term  短期", "Listed equities, liquid bonds", "22.4", "26.3%"],
+       ["Tier 3: Medium  中期", "PE fund interests, hedge funds", "18.6", "21.8%"],
+       ["Tier 4: Illiquid  非流动", "Real estate, direct PE, art", "36.0", "42.3%"]],
+      [2200, 3200, 2000, 1960]),
+    space(),
+    h2("3.2 90-Day Cash Flow Projection  90天现金流预测"),
+    bullet("Expected Inflows  预期流入：USD 1.2M（分红+租金+利息）"),
+    bullet("Expected Outflows  预期流出：USD 0.8M（生活+教育+保费）"),
+    bullet("Capital Calls  资本承诺到期：USD 2.5M（2只PE基金）"),
+    bullet("Net Position  净头寸：USD -2.1M → 需准备流动性安排"),
+    space(),
+    h2("3.3 Concentration Risk  集中度风险"),
+    bullet("Top 1 Position  最大单一持仓：家族企业股权 占NAV 29%（超过25%警戒线）"),
+    bullet("Top 5 Positions  前五大持仓：占NAV 58%（建议<50%）"),
+    bullet("Single Manager Exposure  单一管理人暴露：15%（合规）"),
+    pageBreak(),
+
+    h1("Section 4: Entity Structure  实体架构"),
+    h2("4.1 Look-Through Ownership  穿透持有分析"),
+    makeTable(["Entity  实体", "Type  类型", "Jurisdiction  注册地", "Assets (USD M)", "Purpose  用途"],
+      [["Chen Family Trust", "Irrevocable Trust", "Hong Kong", "32.0", "Dynasty Trust  世代传承"],
+       ["Evergreen Holdings Ltd", "BVI Company", "BVI", "18.5", "Investment Holding  投资控股"],
+       ["Chen Education Trust", "Purpose Trust", "Singapore", "5.2", "Children Education  子女教育"],
+       ["Personal Account", "Individual", "China/HK", "15.0", "Personal Use  个人账户"],
+       ["Charitable Foundation", "Foundation", "Hong Kong", "2.5", "Philanthropy  公益慈善"]],
+      [2200, 1800, 1800, 1800, 1760]),
+    pageBreak(),
+
+    h1("Section 5: Estate & Succession  传承规划"),
+    h2("5.1 Current Framework  现有架构评估"),
+    bullet("Dynasty Trust（世代信托）已设立，覆盖核心资产约60%"),
+    bullet("教育信托已为三个子女分别设立独立账户"),
+    bullet("遗嘱已更新至2025年版本，指定香港法律适用"),
+    space(),
+    h2("5.2 Gaps Identified  发现的缺口"),
+    bullet("大陆房产（3套）未纳入信托架构，暴露于遗产税风险"),
+    bullet("长子即将结婚，个人账户资产缺乏婚前保护"),
+    bullet("慈善基金会治理文件需更新"),
+    space(),
+    h2("5.3 Recommendations  建议"),
+    bullet("将大陆房产通过合规路径纳入离岸架构"),
+    bullet("为长子设立婚前财产保护信托"),
+    bullet("更新慈善基金会治理章程，引入家族第二代参与"),
+    pageBreak(),
+
+    h1("Section 6: Action Items & Next Steps  行动计划"),
+    makeTable(["Priority  优先级", "Action  事项", "Owner  负责人", "Deadline  截止日"],
+      [["URGENT", "PE基金资本承诺到期，安排流动性", "Investment Team", "2026-03-15"],
+       ["HIGH", "减持权益类至35%目标", "Portfolio Manager", "2026-Q2"],
+       ["HIGH", "长子婚前信托设立", "Legal Advisor", "2026-05-30"],
+       ["MEDIUM", "增配固收至25%", "Fixed Income Desk", "2026-Q2"],
+       ["MEDIUM", "大陆房产架构优化", "Tax & Legal", "2026-Q3"],
+       ["LOW", "慈善基金会章程更新", "Family Governance", "2026-Q4"]],
+      [1400, 3200, 2000, 2760]),
+    pageBreak(),
+
+    h1("Appendix  附录"),
+    h2("Data Sources  数据来源"),
+    bullet("UBS Global Family Office Report 2025"),
+    bullet("Hurun Global Rich List 2025"),
+    bullet("Bloomberg Terminal, as of Feb 2026"),
+    space(),
+    h2("Disclaimer  免责声明"),
+    para("This report is prepared for informational purposes only and does not constitute investment advice. Past performance is not indicative of future results. All data subject to change."),
+    para("本报告仅供信息参考，不构成投资建议。过往业绩不代表未来表现。所有数据可能发生变化。"),
+  ];
+
+  return new Document({ styles: baseStyles(), numbering: numbering(),
+    sections: [{ properties: { page: { margin: { top: 1440, right: 1440, bottom: 1440, left: 1440 } } },
+      ...headerFooter("Family Wealth Advisory Report"), children: content }] });
+}
+
+// ==================== 模板D: Bellwether综合财富蓝图 ====================
+function genTemplateD() {
+  const content = [
+    ...cover("家族财富蓝图", "Comprehensive Wealth Blueprint  |  全方位财富规划方案", "赵鹏飞 先生 / 钱思敏 女士", "2026年2月18日", "刘思远  CFA · CFP  |  鼎信家族办公室"),
+    pageBreak(),
+    new TableOfContents("目    录", { hyperlink: true, headingStyleRange: "1-3" }),
+    pageBreak(),
+
+    // 一页纸结论
+    h1("核心结论"),
+    makeTable(["评估维度", "评分（/5）", "等级", "关键发现"],
+      [["资产配置", "3.5", "中等", "权益集中度过高，流动性不足"],
+       ["法律架构", "2.0", "薄弱", "未设信托，企业与家庭资产未隔离"],
+       ["风险保障", "2.5", "薄弱", "重疾保障严重缺失，寿险不足"],
+       ["家族治理", "1.5", "很薄弱", "无家族章程，传承规则不明确"],
+       ["教育传承", "3.0", "中等", "已有教育储备但缺乏系统规划"],
+       ["税务合规", "3.5", "中等", "境外资产CRS申报需完善"]],
+      [1800, 1400, 1200, 4960]),
+    space(),
+    para([txt("综合评分：16.0 / 30分  |  健康度：53%  |  评级：需改善", { size: 26, bold: true, color: C.gold })], { align: AlignmentType.CENTER }),
+    space(),
+    h2("TOP 3 核心问题"),
+    bullet("企业债务风险可能传导至家庭资产（紧迫度：高）"),
+    bullet("家庭核心成员重疾保障为零（紧迫度：高）"),
+    bullet("缺乏家族治理架构，传承方向不明确（紧迫度：中）"),
+    pageBreak(),
+
+    h1("第一部分  家族治理与价值观"),
+    h2("1.1 家族使命宣言（建议草案）"),
+    para("「赵氏家族致力于通过勤勉经营和审慎管理，实现家族财富的保值增值与代际传承，培养具有社会责任感和创新精神的下一代，为社会创造长期价值。」", { indent: { left: 480, right: 480 } }),
+    space(),
+    h2("1.2 家族决策矩阵（RACI建议）"),
+    makeTable(["决策事项", "赵鹏飞", "钱思敏", "长子赵逸轩", "专业顾问"],
+      [["重大投资（>500万）", "决策(A)", "咨询(C)", "知会(I)", "建议(R)"],
+       ["保险配置", "决策(A)", "决策(A)", "知会(I)", "执行(R)"],
+       ["子女教育方向", "咨询(C)", "决策(A)", "参与(C)", "知会(I)"],
+       ["信托设立", "决策(A)", "决策(A)", "知会(I)", "执行(R)"],
+       ["慈善捐赠", "决策(A)", "咨询(C)", "参与(C)", "知会(I)"]],
+      [2200, 1500, 1500, 1600, 2560]),
+    space(),
+    h2("1.3 家族会议制度（建议）"),
+    bullet("月度运营会议：财务收支回顾、投资组合检视"),
+    bullet("季度投资委员会：资产配置再平衡、新投资评估"),
+    bullet("年度家族大会：家族治理章程回顾、传承计划更新"),
+    pageBreak(),
+
+    h1("第二部分  投资政策声明（IPS）"),
+    h2("2.1 投资目标与约束"),
+    makeTable(["项目", "内容"],
+      [["投资目标", "实现家族财富年化实际增长5-7%，跑赢通胀"],
+       ["风险容忍度", "中等偏积极，可承受单年最大回撤15%"],
+       ["流动性需求", "维持至少24个月家庭支出的即时流动性"],
+       ["时间跨度", "长期（20年+），兼顾中短期子女教育需求"],
+       ["法律约束", "避免CRS不合规投资，关注反洗钱要求"],
+       ["ESG偏好", "排除烟草、博彩类投资，倾向绿色科技"]],
+      [2200, 7160]),
+    space(),
+    h2("2.2 战略资产配置目标（含容差带）"),
+    makeTable(["资产类别", "目标配置", "容差范围", "当前配置", "偏离度"],
+      [["中国权益", "20%", "15-25%", "35%", "+15% 超配"],
+       ["全球权益", "15%", "10-20%", "5%", "-10% 低配"],
+       ["固定收益", "25%", "20-30%", "15%", "-10% 低配"],
+       ["不动产", "15%", "10-20%", "25%", "+10% 超配"],
+       ["另类投资", "15%", "10-20%", "12%", "-3% 略低"],
+       ["现金及等价物", "10%", "5-15%", "8%", "-2% 正常"]],
+      [2000, 1500, 1500, 1500, 2860]),
+    space(),
+    h2("2.3 再平衡规则"),
+    bullet("触发条件：任何单一资产类别偏离目标超过5个百分点"),
+    bullet("再平衡频率：季度检视，半年度强制再平衡"),
+    bullet("税务考量：优先出售亏损头寸以抵扣资本利得"),
+    pageBreak(),
+
+    h1("第三部分  税务策略"),
+    h2("3.1 税负现状"),
+    makeTable(["税种", "年度税负（万元）", "优化空间", "建议措施"],
+      [["个人所得税", "385", "中等", "合理利用专项扣除和公益捐赠"],
+       ["企业所得税", "1,200", "有限", "高新技术企业优惠已享受"],
+       ["增值税", "2,800", "有限", "进项抵扣已优化"],
+       ["房产相关税费", "45", "低", "自住免征已享受"],
+       ["境外税负", "28", "中等", "利用税收协定避免双重征税"]],
+      [2200, 2000, 1600, 3560]),
+    space(),
+    h2("3.2 税务日历"),
+    bullet("3月：个税年度汇算清缴"),
+    bullet("6月：CRS信息交换截止"),
+    bullet("9月：企业预缴税款优化窗口"),
+    bullet("12月：公益捐赠税前扣除截止、年底投资组合税务优化"),
+    pageBreak(),
+
+    h1("第四部分  遗产与传承规划"),
+    h2("4.1 信托架构评估"),
+    makeTable(["信托类型", "建议", "估算规模（万元）", "年管理费", "优先级"],
+      [["保险金信托", "强烈建议", "3,000", "约0.2%", "紧急"],
+       ["家族信托", "建议", "10,000", "约0.5%", "高"],
+       ["家庭服务信托", "可选", "500", "约0.3%", "中"],
+       ["教育专项信托", "建议", "2,000", "约0.3%", "高"]],
+      [2000, 1500, 2200, 1500, 2160]),
+    space(),
+    h2("4.2 受益人保护条款设计"),
+    bullet("婚变保护：受益权属个人财产，不属于夫妻共同财产"),
+    bullet("挥霍防护：分期给付而非一次性给付，设立上限"),
+    bullet("行为激励：教育奖励金、创业支持金、婚姻和谐奖励"),
+    bullet("保密分配：背靠背分配机制，受益人彼此不知分配比例"),
+    space(),
+    h2("4.3 传承时间线"),
+    makeTable(["时间节点", "事件", "规划要点"],
+      [["2026年", "长子结婚", "婚前信托设立，受益权保护"],
+       ["2028年", "赵鹏飞50岁", "第一阶段资产转移至信托"],
+       ["2030年", "次子大学", "教育金信托启动"],
+       ["2035年", "赵鹏飞55岁", "企业接班人计划启动"],
+       ["2040年", "赵鹏飞60岁", "逐步退出经营，完成传承"]],
+      [1800, 2800, 4760]),
+    pageBreak(),
+
+    h1("第五部分  风险压力测试"),
+    h2("5.1 情景分析"),
+    makeTable(["风险情景", "概率评估", "财务影响", "恢复期", "对策"],
+      [["经济支柱身故", "低", "家庭收入骤降85%", "无法恢复", "定期寿险2000万"],
+       ["罹患重大疾病", "中低", "医疗支出+收入中断", "1-3年", "重疾险200万"],
+       ["企业债务危机", "中", "连带负债3.2亿", "3-5年", "资产隔离+信托"],
+       ["房产市场下跌30%", "中", "净资产缩水约15%", "3-5年", "降低不动产占比"],
+       ["全球金融危机", "低", "投资组合回撤30-40%", "2-3年", "增持固收+现金"]],
+      [2000, 1200, 2000, 1200, 2960]),
+    space(),
+    h2("5.2 蒙特卡洛模拟结论"),
+    bullet("在当前资产配置下，30年后财富保有概率（>当前净值）：72%"),
+    bullet("优化后配置，30年后财富保有概率提升至：89%"),
+    bullet("最差5%情景下，20年后净资产仍可覆盖家庭15年支出"),
+    pageBreak(),
+
+    h1("第六部分  行动路线图"),
+    makeTable(["阶段", "时间", "事项", "预期成果"],
+      [["立即", "本月", "补充重疾险+定期寿险", "核心保障到位"],
+       ["立即", "本月", "设立保险金信托", "保险资产隔离"],
+       ["近期", "1-3月", "减持A股至目标配比", "降低集中度风险"],
+       ["近期", "1-3月", "增配全球固收", "提高收益稳定性"],
+       ["中期", "3-6月", "设立家族信托", "核心资产保护"],
+       ["中期", "3-6月", "制定家族治理章程", "明确决策规则"],
+       ["长期", "6-12月", "启动家族二代培养计划", "传承能力建设"],
+       ["长期", "6-12月", "慈善基金会升级", "家族社会责任"]],
+      [1000, 1200, 3200, 3960]),
+    pageBreak(),
+
+    h1("附录"),
+    h2("分析假设"),
+    bullet("通胀率假设：3%/年"),
+    bullet("投资回报假设：权益8%、固收4%、不动产5%"),
+    bullet("汇率假设：美元/人民币 = 7.15"),
+    bullet("预期寿命：男性85岁、女性90岁"),
+    space(),
+    h2("免责声明"),
+    para("本报告基于客户提供的信息和公开市场数据，通过专业分析模型生成。所有建议仅供参考，不构成投资、法律或税务建议。具体实施方案需由持证专业人士提供指导。本报告有效期为6个月，届时建议更新。"),
+  ];
+
+  return new Document({ styles: baseStyles(), numbering: numbering(),
+    sections: [{ properties: { page: { margin: { top: 1440, right: 1440, bottom: 1440, left: 1440 } } },
+      ...headerFooter("家族财富蓝图  Wealth Blueprint"), children: content }] });
+}
+
+// ==================== 模板E: 中国本土高净值综合诊断 ====================
+function genTemplateE() {
+  const content = [
+    ...cover("家庭财富健康诊断报告", "高净值客户全景式分析  |  诊断 · 预警 · 规划", "沈世钧 先生 / 林婉清 女士", "2026年2月18日", "王明远  |  恒信财富管理"),
+    pageBreak(),
+    new TableOfContents("目    录", { hyperlink: true, headingStyleRange: "1-3" }),
+    pageBreak(),
+
+    // 核心结论
+    h1("核心结论"),
+    makeTable(["评估维度", "评分", "等级", "关键发现"],
+      [["资产配置", "3.0/5", "需改善", "企业股权占比43.9%，流动性严重不足"],
+       ["法律架构", "1.5/5", "薄弱", "家企资产完全混同，无信托保护"],
+       ["风险保障", "2.0/5", "薄弱", "仅有基础社保，商业保险严重缺失"],
+       ["家族治理", "2.0/5", "薄弱", "无传承规划，三子女教育路径未明确"],
+       ["教育传承", "3.0/5", "中等", "长子已留学，但缺乏系统财商教育"],
+       ["社会责任", "3.5/5", "良好", "慈善基金已设立，运行良好"]],
+      [1800, 1200, 1200, 5160]),
+    space(),
+    para([txt("综合评分：15.0/30 分  |  健康度：50%  |  评级：需关注", { size: 26, bold: true, color: C.red })], { align: AlignmentType.CENTER }),
+    space(),
+    h2("三大核心问题"),
+    bullet("企业对外担保3.2亿，可能引发连带追索，家庭资产面临冻结风险（紧迫度：极高）"),
+    bullet("家庭核心成员（沈先生/林女士）均无商业重疾险和定期寿险（紧迫度：高）"),
+    bullet("夫妻共同财产未隔离，企业债务风险直接传导至家庭（紧迫度：高）"),
+    space(),
+    h2("改善优先级"),
+    bullet("第1优先：立即为核心成员配置定期寿险+终身重疾险，并设立保险金信托"),
+    bullet("第2优先：1个月内启动家庭核心资产与企业资产隔离"),
+    bullet("第3优先：3个月内建立家族信托架构，设置受益人保护条款"),
+    pageBreak(),
+
+    h1("第一部分  执行摘要"),
+    h2("1.1 诊断总结"),
+    para("沈先生家族总资产约5.7亿元，属于超高净值家庭。但家族财富管理存在显著的结构性风险：企业经营风险与家庭资产高度关联，保障体系几乎空白，传承架构尚未建立。在企业快速发展的同时，家族财富的安全底线亟需筑牢。"),
+    space(),
+    h2("1.2 核心数据"),
+    makeTable(["指标", "数据"],
+      [["家族总资产", "约57,000万元"],
+       ["年度收入", "约21,300万元（含企业分红）"],
+       ["年度支出", "约1,800万元"],
+       ["总负债", "约4,200万元"],
+       ["流动性资产", "约10,300万元（占比18%）"],
+       ["保险保障", "仅基础社保，商业保险几乎为零"]],
+      [3000, 6360]),
+    pageBreak(),
+
+    h1("第二部分  客户画像与现状"),
+    h2("2.1 客户基本信息"),
+    makeTable(["项目", "沈世钧 先生", "林婉清 女士"],
+      [["年龄", "48岁", "45岁"],
+       ["职业", "集团董事长", "全职太太"],
+       ["年收入", "2,130万（薪酬+分红）", "—"],
+       ["健康状况", "亚健康（血脂偏高）", "良好"],
+       ["风险偏好", "中等偏积极", "保守"]],
+      [2000, 3680, 3680]),
+    space(),
+    h2("2.2 家庭成员详情"),
+    makeTable(["成员", "年龄", "状况", "性格/价值观", "客户期望"],
+      [["长子 沈卓文", "22岁", "英国读研", "独立、理性、有商业直觉", "回国接班或独立创业"],
+       ["次女 沈卓瑶", "17岁", "国际高中", "文艺、感性、热爱设计", "尊重兴趣，不强求接班"],
+       ["三子 沈卓轩", "14岁", "初中", "聪明、好强、学业优异", "未来从商或从政"],
+       ["母亲", "76岁", "慢性病", "传统、节俭", "高品质养老"],
+       ["岳父母", "均70+", "基本健康", "开明", "适度关怀"]],
+      [1600, 1000, 1400, 2400, 2960]),
+    space(),
+    h2("2.3 资产全景"),
+    makeTable(["资产类别", "金额（万元）", "占比", "流动性", "风险等级"],
+      [["现金及存款", "2,000", "3.5%", "高", "低"],
+       ["股票（A+H）", "3,300", "5.8%", "中高", "高"],
+       ["银行理财/信托", "8,000", "14.0%", "中", "中"],
+       ["私募股权", "5,000", "8.8%", "低", "高"],
+       ["房产（3套）", "12,000", "21.1%", "低", "中"],
+       ["企业股权", "25,000", "43.9%", "极低", "高"],
+       ["其他（藏品等）", "1,700", "3.0%", "低", "中"]],
+      [2000, 1800, 1200, 1200, 3160]),
+    space(),
+    h2("2.4 核心关切（客户口述）"),
+    bullet("「母亲年纪大了，高端养老和医疗是最紧迫的」"),
+    bullet("「企业上下游压力大，担心万一出事连累家人」"),
+    bullet("「三个孩子的教育和未来，我和太太想法不完全一致」"),
+    bullet("「卓文明年可能结婚，希望保护好家族资产」"),
+    pageBreak(),
+
+    h1("第三部分  问题诊断与风险预警"),
+    h2("3.1 分析基础"),
+    makeTable(["分析参数", "取值", "说明"],
+      [["年通胀率", "3%", "近10年CPI均值"],
+       ["投资回报假设", "综合5.5%", "基于当前配置加权"],
+       ["预期寿命", "男85岁/女90岁", "高净值人群参考"],
+       ["退休年龄", "60岁", "客户意愿"],
+       ["子女教育总预算", "约2,500万", "三子女国际教育"]],
+      [2200, 2000, 5160]),
+    space(),
+    h2("3.2 保障缺口诊断"),
+    makeTable(["险种", "建议保额（万元）", "现有保额", "缺口", "紧迫度"],
+      [["定期寿险", "3,000", "0", "3,000", "极高"],
+       ["终身重疾险", "300", "0", "300", "极高"],
+       ["高端医疗险", "1,000万/年", "基础社保", "全缺", "高"],
+       ["意外伤害险", "500", "0", "500", "高"],
+       ["养老年金", "待测算", "0", "待测算", "中"]],
+      [2000, 2000, 1500, 1500, 2360]),
+    space(),
+    h2("3.3 风险情景分析"),
+    h3("情景一：经济支柱突然身故"),
+    bullet("家庭收入骤降至零（妻子无独立收入来源）"),
+    bullet("企业经营可能陷入混乱，股权争议风险"),
+    bullet("若无保险+信托保护，家庭生活水平将急剧下降"),
+    space(),
+    h3("情景二：企业债务危机"),
+    bullet("对外担保3.2亿被要求代偿"),
+    bullet("股权质押1.8亿触发平仓"),
+    bullet("法院可能冻结个人名下银行账户和房产"),
+    bullet("关键提示：信托必须在资产「干净」时设立，事后补救无效"),
+    space(),
+    h3("情景三：子女婚变析产"),
+    bullet("长子如在婚后继承家族资产，可能被认定为夫妻共同财产"),
+    bullet("通过信托受益权独立性条款可从法律上杜绝此风险"),
+    bullet("参考案例：中信信托背靠背分配机制，实现不均等但无争议的传承"),
+    pageBreak(),
+
+    h1("第四部分  信托与传承规划"),
+    h2("4.1 信托架构建议"),
+    makeTable(["信托类型", "目的", "建议规模（万元）", "年费", "优先级"],
+      [["保险金信托", "保险资产隔离+定向分配", "3,000", "≈0.2%", "紧急"],
+       ["家族信托", "核心资产保护+世代传承", "10,000", "≈0.5%", "高"],
+       ["教育专项信托", "子女教育金定向管理", "2,500", "≈0.3%", "高"],
+       ["家庭服务信托", "日常资金管理+家庭保障", "500", "≈0.3%", "中"]],
+      [2000, 2800, 2000, 1000, 1560]),
+    space(),
+    h2("4.2 信托核心功能"),
+    bullet("资产隔离：信托财产独立于委托人个人财产，具有破产隔离效力（《信托法》第15条）"),
+    bullet("定向传承：通过合同条款固化委托人意志，实现财富精准流转"),
+    bullet("信息保密：背靠背分配机制，受益人彼此不知晓分配比例"),
+    bullet("行为引导：设置生育祝福金、教育奖励金等正向激励条款"),
+    space(),
+    h2("4.3 受益人分配方案（建议）"),
+    makeTable(["受益人", "分配比例", "分配方式", "特殊条款"],
+      [["林婉清（妻子）", "40%", "月度定额+医疗实报", "离婚后权益不受影响"],
+       ["沈卓文（长子）", "25%", "分期给付+创业支持", "婚前保护+挥霍限制"],
+       ["沈卓瑶（次女）", "20%", "教育金+生活保障", "尊重职业选择"],
+       ["沈卓轩（三子）", "15%", "教育金+成长基金", "行为激励条款"]],
+      [2000, 1200, 2200, 3960]),
+    pageBreak(),
+
+    h1("第五部分  改善建议与行动方案"),
+    h2("5.1 保障规划建议"),
+    makeTable(["险种", "被保人", "保额/额度", "预估年保费（万）", "时间要求"],
+      [["定期寿险（30年）", "沈世钧", "3,000万", "12", "本月"],
+       ["终身重疾险", "沈世钧", "200万", "18", "本月"],
+       ["终身重疾险", "林婉清", "100万", "8", "本月"],
+       ["高端医疗险", "全家", "1,000万/年", "5", "1个月内"],
+       ["母亲专属医疗", "母亲", "200万/年", "3.5", "紧急"]],
+      [2200, 1500, 1800, 2000, 1860]),
+    space(),
+    para([txt("建议年保费：约46.5万元（占年收入2.2%，远低于行业建议上限10%）", { size: 24, bold: true, color: C.accent })]),
+    space(),
+    h2("5.2 资产配置优化"),
+    bullet("短期：将A股持仓从5.8%降至3%，转入固收类产品"),
+    bullet("短期：增加即时流动性至3,000万（覆盖24个月支出）"),
+    bullet("中期：私募股权到期后不续约，资金转入家族信托"),
+    bullet("长期：企业股权通过架构调整逐步纳入信托保护"),
+    space(),
+    h2("5.3 行动计划时间表"),
+    makeTable(["阶段", "时间", "事项", "负责人"],
+      [["立即", "本周", "为沈先生投保定寿+重疾", "王明远"],
+       ["立即", "本周", "为母亲投保高端医疗", "王明远"],
+       ["近期", "1个月", "设立保险金信托（2.0模式）", "中信信托+王明远"],
+       ["近期", "1-3月", "家庭核心资产风险隔离评估", "律师+信托"],
+       ["中期", "3-6月", "设立家族信托+教育信托", "信托公司+律师"],
+       ["中期", "3-6月", "制定家族治理章程初稿", "家族顾问"],
+       ["长期", "6-12月", "企业股权架构优化", "律师+税务"],
+       ["长期", "6-12月", "家族二代财商培养启动", "家族办公室"]],
+      [1000, 1200, 3500, 3660]),
+    pageBreak(),
+
+    h1("附录"),
+    h2("一、分析假设与参数"),
+    bullet("年通胀率：3%（近10年CPI均值）"),
+    bullet("投资回报：权益8%、固收4%、不动产5%、综合加权5.5%"),
+    bullet("汇率：美元/人民币 = 7.15"),
+    bullet("预期寿命：男85岁、女90岁"),
+    space(),
+    h2("二、数据来源"),
+    bullet("2024胡润财富报告（2025年2月发布）"),
+    bullet("2025中国高净值人群金融投资白皮书（胡润百富）"),
+    bullet("2025中国私人银行业发展报告"),
+    bullet("中信信托学习案例集（2026年1月）"),
+    bullet("《民法典》《信托法》《保险法》相关条款"),
+    space(),
+    h2("三、法律依据"),
+    bullet("《民法典》第1062条：夫妻共同财产范围"),
+    bullet("《信托法》第15条：信托财产独立性，委托人破产不影响信托财产"),
+    bullet("《保险法》第42条：指定受益人的保险金不作为遗产处理"),
+    space(),
+    h2("四、合规声明"),
+    para("本报告基于客户口述信息和公开市场数据，通过专业分析模型生成。所有建议仅供决策参考，不构成任何具有法律约束力的投资、保险或法律建议。具体产品配置和法律架构设计需由持证专业人士提供指导。"),
+    para("报告有效期：6个月。建议届时根据市场变化和家庭情况更新。"),
+  ];
+
+  return new Document({ styles: baseStyles(), numbering: numbering(),
+    sections: [{ properties: { page: { margin: { top: 1440, right: 1440, bottom: 1440, left: 1440 } } },
+      ...headerFooter("家庭财富健康诊断报告"), children: content }] });
+}
+
+// ==================== 生成所有模板 ====================
+async function main() {
+  const templates = [
+    { fn: genTemplateA, name: "模板A_标准普尔四象限模型.docx" },
+    { fn: genTemplateB, name: "模板B_人家企社四维模型.docx" },
+    { fn: genTemplateC, name: "模板C_UBS全球家族办公室.docx" },
+    { fn: genTemplateD, name: "模板D_综合财富蓝图.docx" },
+    { fn: genTemplateE, name: "模板E_中国本土高净值诊断.docx" },
+  ];
+
+  const outDir = "/Users/alarypan/Desktop/KYC报告模板样板";
+  if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
+
+  for (const t of templates) {
+    const doc = t.fn();
+    const buffer = await Packer.toBuffer(doc);
+    const path = `${outDir}/${t.name}`;
+    fs.writeFileSync(path, buffer);
+    console.log(`Generated: ${path} (${(buffer.length / 1024).toFixed(0)} KB)`);
+  }
+  console.log("\nAll 5 templates generated successfully!");
+}
+
+main().catch(console.error);
