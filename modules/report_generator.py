@@ -35,7 +35,7 @@ from .static_content import (
 )
 
 
-# 配色方案
+# ==================== 标准报告配色方案 ====================
 COLOR_PRIMARY = RGBColor(0, 51, 102)      # 深蓝
 COLOR_SECONDARY = RGBColor(51, 102, 153)  # 中蓝
 COLOR_TEXT = RGBColor(51, 51, 51)         # 深灰正文
@@ -47,7 +47,7 @@ COLOR_SUCCESS = RGBColor(39, 174, 96)     # 成功绿
 COLOR_ACCENT = RGBColor(0, 102, 153)
 COLOR_GOLD = RGBColor(243, 156, 18)       # 金色
 
-# 字体设置
+# 标准报告字体设置
 FONT_NAME_CN = "楷体"  # 中文楷体
 FONT_NAME_EN = "Times New Roman"  # 英文字体
 FONT_SIZE_NORMAL = Pt(12)  # 正文字号
@@ -56,6 +56,31 @@ FONT_SIZE_TABLE = Pt(11)  # 表格字号
 
 # 统一内容宽度（英寸）
 CONTENT_WIDTH = 5.5
+
+# ==================== UHNWI高端报告配置 ====================
+# UHNWI配色方案
+UHNWI_COLOR_PRIMARY = RGBColor(0, 51, 102)     # 深蓝 #003366
+UHNWI_COLOR_RED = RGBColor(204, 0, 0)           # 红色 #CC0000（绝密标识）
+UHNWI_COLOR_GRAY = RGBColor(102, 102, 102)      # 灰色
+UHNWI_COLOR_LIGHT_BG = "F5F5F5"                 # 浅灰背景
+UHNWI_COLOR_TEXT = RGBColor(51, 51, 51)         # 深灰正文
+
+# UHNWI字体设置
+UHNWI_FONT_TITLE_CN = "微软雅黑"     # 中文标题字体（微软雅黑黑体）
+UHNWI_FONT_BODY_CN = "宋体"          # 中文正文字体
+UHNWI_FONT_EN = "Arial"              # 英文/数字字体
+UHNWI_FONT_SIZE_COVER_TITLE = Pt(26)  # 封面主标题（一号）
+UHNWI_FONT_SIZE_CONFIDENTIAL = Pt(18) # 绝密标识（小二）
+UHNWI_FONT_SIZE_H1 = Pt(16)           # 一级标题（三号）
+UHNWI_FONT_SIZE_H2 = Pt(14)           # 二级标题（四号）
+UHNWI_FONT_SIZE_BODY = Pt(10.5)       # 正文（五号/10.5pt）
+UHNWI_FONT_SIZE_TABLE = Pt(10)        # 表格内容
+UHNWI_FONT_SIZE_FOOTER = Pt(8)        # 页脚
+
+# UHNWI页面设置
+UHNWI_MARGIN = Cm(1.27)               # 窄边距1.27cm
+UHNWI_LINE_SPACING = 1.5              # 1.5倍行距
+UHNWI_PARA_SPACING = Pt(6)            # 段落间距6pt
 
 
 def safe_get(d, *keys, default="—"):
@@ -99,7 +124,7 @@ class ReportGenerator:
         self.risk_predictor = RiskPredictor()
 
     def generate(self, stage1: dict, stage2: dict, stage3: dict, 
-                 agent_info: dict = None) -> bytes:
+                 agent_info: dict = None, report_style: str = "standard") -> bytes:
         """
         生成完整的Word诊断报告
 
@@ -108,10 +133,20 @@ class ReportGenerator:
             stage2: 缺口分析
             stage3: 策略建议
             agent_info: 代理人信息（可选）
+            report_style: 报告风格，"standard"（标准）或 "uhnwi"（高净值私密）
 
         Returns:
             Word文档的bytes内容
         """
+        # 根据报告风格选择不同的生成方法
+        if report_style == "uhnwi":
+            return self._generate_uhnwi_report(stage1, stage2, stage3, agent_info)
+        else:
+            return self._generate_standard_report(stage1, stage2, stage3, agent_info)
+
+    def _generate_standard_report(self, stage1: dict, stage2: dict, stage3: dict,
+                                   agent_info: dict = None) -> bytes:
+        """生成标准版报告（原有逻辑）"""
         doc = Document()
         self._setup_styles(doc)
 
@@ -183,6 +218,719 @@ class ReportGenerator:
         doc.save(buffer)
         buffer.seek(0)
         return buffer.getvalue()
+
+    # ==================== UHNWI高端报告生成 ====================
+
+    def _generate_uhnwi_report(self, stage1: dict, stage2: dict, stage3: dict,
+                                agent_info: dict = None) -> bytes:
+        """
+        生成UHNWI高端私密报告
+        
+        特点：
+        - 直接坦率的语言风格，针对敏感家庭财富问题
+        - 6章结构：执行摘要、家庭风险矩阵、资产隔离、行动计划、承诺
+        - 专业排版：窄边距、微软雅黑/宋体、深蓝配色
+        - 绝密标识、隐私保护声明
+        """
+        doc = Document()
+        self._setup_uhnwi_styles(doc)
+        
+        # 预计算风险数据
+        risk_data = self.risk_predictor.predict_all_scenarios(stage1, stage2)
+        
+        # 提取客户信息
+        profile = safe_get(stage1, "client_profile", default={})
+        family_name = safe_get(profile, "name", default="贵族家族")
+        if family_name != "—" and len(family_name) > 0:
+            family_name = f"{family_name[0]}氏家族"
+        else:
+            family_name = "贵族家族"
+        
+        # ==================== UHNWI报告结构 ====================
+        
+        # 封面
+        self._add_uhnwi_cover(doc, family_name, stage1, agent_info)
+        doc.add_page_break()
+        
+        # 第一章：执行摘要
+        self._add_uhnwi_chapter1_executive_summary(doc, stage1, stage2, stage3, risk_data)
+        doc.add_page_break()
+        
+        # 第二章：家庭成员风险矩阵
+        self._add_uhnwi_chapter2_family_risk_matrix(doc, stage1, stage2)
+        doc.add_page_break()
+        
+        # 第三章：资产隔离与债务风险
+        self._add_uhnwi_chapter3_asset_isolation(doc, stage1, stage2, stage3)
+        doc.add_page_break()
+        
+        # 第四章：传承规划策略
+        self._add_uhnwi_chapter4_succession_planning(doc, stage1, stage2, stage3)
+        doc.add_page_break()
+        
+        # 第五章：30天行动计划
+        self._add_uhnwi_chapter5_action_plan(doc, stage3, family_name)
+        doc.add_page_break()
+        
+        # 第六章：结论与承诺
+        self._add_uhnwi_chapter6_conclusion(doc, family_name, agent_info)
+        
+        # 添加UHNWI专用页眉页脚
+        self._add_uhnwi_header_footer(doc, family_name)
+        
+        # 输出为bytes
+        buffer = io.BytesIO()
+        doc.save(buffer)
+        buffer.seek(0)
+        return buffer.getvalue()
+
+    def _setup_uhnwi_styles(self, doc: Document):
+        """设置UHNWI报告样式（窄边距、1.5倍行距、专用字体）"""
+        # 设置默认字体为宋体
+        style = doc.styles["Normal"]
+        font = style.font
+        font.name = UHNWI_FONT_EN
+        font.size = UHNWI_FONT_SIZE_BODY
+        font.color.rgb = UHNWI_COLOR_TEXT
+        # 设置中文字体
+        style._element.rPr.rFonts.set(qn('w:eastAsia'), UHNWI_FONT_BODY_CN)
+        
+        # 段落格式
+        pf = style.paragraph_format
+        pf.space_after = UHNWI_PARA_SPACING
+        pf.line_spacing = UHNWI_LINE_SPACING
+        
+        # 设置页面边距（窄边距1.27cm）
+        for section in doc.sections:
+            section.top_margin = UHNWI_MARGIN
+            section.bottom_margin = UHNWI_MARGIN
+            section.left_margin = UHNWI_MARGIN
+            section.right_margin = UHNWI_MARGIN
+            section.header_distance = Cm(0.5)
+            section.footer_distance = Cm(0.5)
+        
+        # 设置标题样式
+        for level in range(1, 4):
+            try:
+                heading_style = doc.styles[f'Heading {level}']
+                heading_style.font.name = UHNWI_FONT_EN
+                heading_style._element.rPr.rFonts.set(qn('w:eastAsia'), UHNWI_FONT_TITLE_CN)
+            except Exception:
+                pass
+
+    def _set_uhnwi_run_font(self, run, is_title=False):
+        """设置UHNWI报告字体"""
+        run.font.name = UHNWI_FONT_EN
+        cn_font = UHNWI_FONT_TITLE_CN if is_title else UHNWI_FONT_BODY_CN
+        run._element.rPr.rFonts.set(qn('w:eastAsia'), cn_font)
+
+    def _add_uhnwi_heading(self, doc, text, level=1, number=None):
+        """添加UHNWI样式标题（深蓝色，微软雅黑）"""
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(12) if level == 1 else Pt(8)
+        p.paragraph_format.space_after = Pt(8) if level == 1 else Pt(6)
+        p.paragraph_format.keep_with_next = True
+        
+        # 添加章节编号
+        if number:
+            text = f"{number}. {text}"
+        
+        run = p.add_run(text)
+        run.font.bold = True
+        run.font.color.rgb = UHNWI_COLOR_PRIMARY
+        run.font.size = UHNWI_FONT_SIZE_H1 if level == 1 else UHNWI_FONT_SIZE_H2
+        self._set_uhnwi_run_font(run, is_title=True)
+        
+        # 一级标题添加下划线装饰
+        if level == 1:
+            line = doc.add_paragraph()
+            line_run = line.add_run("━" * 60)
+            line_run.font.color.rgb = UHNWI_COLOR_PRIMARY
+            line_run.font.size = Pt(6)
+            line.paragraph_format.space_after = Pt(12)
+        
+        return p
+
+    def _add_uhnwi_paragraph(self, doc, text, bold_prefix=None, indent=False):
+        """添加UHNWI样式段落"""
+        p = doc.add_paragraph()
+        p.paragraph_format.line_spacing = UHNWI_LINE_SPACING
+        p.paragraph_format.space_after = UHNWI_PARA_SPACING
+        
+        if indent:
+            p.paragraph_format.first_line_indent = Cm(0.74)  # 两个汉字缩进
+        
+        if bold_prefix:
+            run = p.add_run(bold_prefix)
+            run.font.bold = True
+            run.font.size = UHNWI_FONT_SIZE_BODY
+            self._set_uhnwi_run_font(run)
+        
+        run = p.add_run(str(text))
+        run.font.size = UHNWI_FONT_SIZE_BODY
+        self._set_uhnwi_run_font(run)
+        return p
+
+    def _add_uhnwi_table(self, doc, headers, rows, highlight_column=None):
+        """添加UHNWI样式表格（深蓝表头、网格样式）"""
+        table = doc.add_table(rows=1 + len(rows), cols=len(headers))
+        table.alignment = WD_TABLE_ALIGNMENT.CENTER
+        
+        # 计算列宽（全页宽平均分配）
+        section = doc.sections[-1]
+        page_content_width = section.page_width - section.left_margin - section.right_margin
+        col_width_each = page_content_width / len(headers)
+        
+        # 表头样式
+        header_cells = table.rows[0].cells
+        for i, header in enumerate(headers):
+            header_cells[i].text = header
+            header_cells[i].width = col_width_each
+            for paragraph in header_cells[i].paragraphs:
+                paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                for run in paragraph.runs:
+                    run.font.bold = True
+                    run.font.size = UHNWI_FONT_SIZE_TABLE
+                    run.font.color.rgb = RGBColor(255, 255, 255)
+                    self._set_uhnwi_run_font(run, is_title=True)
+            # 深蓝背景
+            shading = parse_xml(f'<w:shd {nsdecls("w")} w:fill="003366"/>')
+            header_cells[i]._tc.get_or_add_tcPr().append(shading)
+        
+        # 数据行
+        for row_idx, row_data in enumerate(rows):
+            cells = table.rows[row_idx + 1].cells
+            bg_color = UHNWI_COLOR_LIGHT_BG if row_idx % 2 == 0 else COLOR_WHITE
+            
+            for col_idx, val in enumerate(row_data):
+                cells[col_idx].text = str(val) if val is not None else "—"
+                cells[col_idx].width = col_width_each
+                
+                for paragraph in cells[col_idx].paragraphs:
+                    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    for run in paragraph.runs:
+                        run.font.size = UHNWI_FONT_SIZE_TABLE
+                        self._set_uhnwi_run_font(run)
+                        
+                        # 高亮列特殊处理（如风险等级列）
+                        if highlight_column is not None and col_idx == highlight_column:
+                            val_str = str(val).lower()
+                            if "高" in val_str or "紧急" in val_str or "严重" in val_str:
+                                run.font.color.rgb = UHNWI_COLOR_RED
+                                run.font.bold = True
+                            elif "中" in val_str:
+                                run.font.color.rgb = COLOR_GOLD
+                
+                shading = parse_xml(f'<w:shd {nsdecls("w")} w:fill="{bg_color}"/>')
+                cells[col_idx]._tc.get_or_add_tcPr().append(shading)
+        
+        doc.add_paragraph()
+        return table
+
+    def _add_uhnwi_cover(self, doc, family_name, stage1, agent_info):
+        """添加UHNWI报告封面"""
+        # 空行留白
+        for _ in range(4):
+            doc.add_paragraph()
+        
+        # 绝密标识
+        conf = doc.add_paragraph()
+        conf.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = conf.add_run("【绝密 | CONFIDENTIAL】")
+        run.font.size = UHNWI_FONT_SIZE_CONFIDENTIAL
+        run.font.bold = True
+        run.font.color.rgb = UHNWI_COLOR_RED
+        self._set_uhnwi_run_font(run, is_title=True)
+        
+        doc.add_paragraph()
+        
+        # 主标题
+        title = doc.add_paragraph()
+        title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = title.add_run(f"{family_name}")
+        run.font.size = UHNWI_FONT_SIZE_COVER_TITLE
+        run.font.bold = True
+        run.font.color.rgb = UHNWI_COLOR_PRIMARY
+        self._set_uhnwi_run_font(run, is_title=True)
+        
+        # 副标题
+        subtitle = doc.add_paragraph()
+        subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = subtitle.add_run("财富安全与传承战略规划书")
+        run.font.size = Pt(20)
+        run.font.color.rgb = UHNWI_COLOR_PRIMARY
+        self._set_uhnwi_run_font(run, is_title=True)
+        
+        doc.add_paragraph()
+        
+        # 深蓝色分隔线
+        line = doc.add_paragraph()
+        line.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = line.add_run("━" * 50)
+        run.font.color.rgb = UHNWI_COLOR_PRIMARY
+        run.font.size = Pt(8)
+        
+        doc.add_paragraph()
+        doc.add_paragraph()
+        
+        # 客户信息
+        profile = safe_get(stage1, "client_profile", default={})
+        
+        info_items = [
+            f"委托方：{family_name}",
+            f"报告日期：{datetime.now().strftime('%Y年%m月%d日')}",
+        ]
+        
+        if agent_info and agent_info.get("name"):
+            info_items.append(f"规划顾问：{agent_info.get('name')}")
+            if agent_info.get("org"):
+                info_items.append(f"服务机构：{agent_info.get('org')}")
+        
+        for item in info_items:
+            p = doc.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            run = p.add_run(item)
+            run.font.size = Pt(12)
+            run.font.color.rgb = UHNWI_COLOR_TEXT
+            self._set_uhnwi_run_font(run)
+        
+        doc.add_paragraph()
+        doc.add_paragraph()
+        doc.add_paragraph()
+        
+        # 保密声明
+        disclaimer = doc.add_paragraph()
+        disclaimer.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = disclaimer.add_run("本规划书包含高度敏感的家庭财务信息")
+        run.font.size = Pt(9)
+        run.font.color.rgb = UHNWI_COLOR_GRAY
+        self._set_uhnwi_run_font(run)
+        
+        disc2 = doc.add_paragraph()
+        disc2.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = disc2.add_run("仅限家族核心成员及授权顾问查阅，禁止复制或转发")
+        run.font.size = Pt(9)
+        run.font.color.rgb = UHNWI_COLOR_GRAY
+        self._set_uhnwi_run_font(run)
+
+    def _add_uhnwi_chapter1_executive_summary(self, doc, stage1, stage2, stage3, risk_data):
+        """第一章：执行摘要"""
+        self._add_uhnwi_heading(doc, "执行摘要", level=1, number="01")
+        
+        # 开场白
+        profile = safe_get(stage1, "client_profile", default={})
+        client_name = safe_get(profile, "name", default="阁下")
+        
+        self._add_uhnwi_paragraph(
+            doc,
+            f"尊敬的{client_name}，基于深度访谈与财务数据分析，我们为您呈现家族财富安全的核心诊断结论。"
+            "以下内容直面问题本质，旨在帮助您快速把握关键风险与行动方向。",
+            indent=True
+        )
+        
+        # 核心发现
+        self._add_uhnwi_heading(doc, "核心发现", level=2)
+        
+        top_issues = safe_get(stage2, "key_findings", "top_3_issues", default=[])
+        if isinstance(top_issues, list) and top_issues:
+            for i, issue in enumerate(top_issues[:5], 1):
+                if isinstance(issue, dict):
+                    issue_text = safe_get(issue, "issue", default="")
+                    urgency = safe_get(issue, "urgency", default="")
+                    urgency_mark = "【紧急】" if urgency == "高" else ("【关注】" if urgency == "中" else "")
+                    self._add_uhnwi_paragraph(doc, f"{issue_text}", bold_prefix=f"{i}. {urgency_mark}")
+        else:
+            # 从risk_priority_ranking提取
+            ranking = safe_get(stage2, "risk_priority_ranking", default=[])
+            if isinstance(ranking, list):
+                for i, r in enumerate(ranking[:5], 1):
+                    if isinstance(r, dict):
+                        risk_name = safe_get(r, "risk_name", default="")
+                        reason = safe_get(r, "reason", default="")
+                        self._add_uhnwi_paragraph(doc, f"{reason}", bold_prefix=f"{i}. {risk_name}：")
+        
+        # 风险等级评估
+        self._add_uhnwi_heading(doc, "风险等级评估", level=2)
+        
+        health_scores = risk_data.get('health_scores', {})
+        if health_scores:
+            headers = ["评估维度", "评分", "风险等级"]
+            rows = []
+            for dim, score in health_scores.items():
+                if score >= 4:
+                    level = "低风险"
+                elif score >= 2.5:
+                    level = "中等风险"
+                else:
+                    level = "高风险"
+                rows.append([dim, f"{score:.1f}/5", level])
+            self._add_uhnwi_table(doc, headers, rows, highlight_column=2)
+        
+        # 总体评估
+        assessment = safe_get(stage2, "key_findings", "overall_assessment")
+        if assessment and assessment != "—":
+            self._add_uhnwi_paragraph(doc, assessment, bold_prefix="总体评估：")
+
+    def _add_uhnwi_chapter2_family_risk_matrix(self, doc, stage1, stage2):
+        """第二章：家庭成员风险矩阵"""
+        self._add_uhnwi_heading(doc, "家庭成员风险矩阵", level=1, number="02")
+        
+        self._add_uhnwi_paragraph(
+            doc,
+            "每位家庭成员都面临不同的风险敞口，以下矩阵帮助您识别各成员的关键风险点与优先保障需求。",
+            indent=True
+        )
+        
+        # 从stage1提取家庭成员信息
+        family_members = safe_get(stage1, "family_structure", "family_members_extended", default=[])
+        
+        if isinstance(family_members, list) and len(family_members) > 0:
+            headers = ["成员", "角色", "核心风险", "风险等级", "优先行动"]
+            rows = []
+            
+            for member in family_members[:6]:
+                if not isinstance(member, dict):
+                    continue
+                
+                member_type = safe_get(member, "member_type", default="")
+                name = safe_get(member, "name", default="")
+                risk_concerns = safe_get(member, "risk_concerns", default="—")
+                
+                # 简化风险等级判断
+                if "高" in str(risk_concerns) or "紧急" in str(risk_concerns) or "严重" in str(risk_concerns):
+                    risk_level = "高"
+                elif "中" in str(risk_concerns):
+                    risk_level = "中"
+                else:
+                    risk_level = "一般"
+                
+                # 根据成员类型推断优先行动
+                if "家主" in member_type:
+                    priority_action = "完善寿险重疾保障"
+                elif "配偶" in member_type:
+                    priority_action = "补充医疗与重疾保障"
+                elif "子女" in member_type:
+                    priority_action = "教育金规划"
+                elif "父" in member_type or "母" in member_type:
+                    priority_action = "医疗与养老保障"
+                else:
+                    priority_action = "评估保障需求"
+                
+                display_name = name if name and name != "—" else member_type
+                rows.append([display_name, member_type, str(risk_concerns)[:20], risk_level, priority_action])
+            
+            if rows:
+                self._add_uhnwi_table(doc, headers, rows, highlight_column=3)
+        else:
+            # 从基础家庭结构提取
+            family = safe_get(stage1, "family_structure", default={})
+            profile = safe_get(stage1, "client_profile", default={})
+            
+            headers = ["成员", "角色", "核心风险", "风险等级", "优先行动"]
+            rows = []
+            
+            # 家主
+            client_name = safe_get(profile, "name", default="家主")
+            rows.append([client_name, "家庭经济支柱", "收入中断风险", "高", "寿险+重疾配置"])
+            
+            # 配偶
+            spouse = safe_get(family, "spouse", default={})
+            if isinstance(spouse, dict) and spouse:
+                rows.append(["配偶", "家庭成员", "医疗费用风险", "中", "医疗+重疾保障"])
+            
+            # 子女
+            children = safe_get(family, "children", default=[])
+            if isinstance(children, list):
+                for i, child in enumerate(children, 1):
+                    if isinstance(child, dict):
+                        age = safe_get(child, "age", default="—")
+                        rows.append([f"子女{i}", f"未成年({age}岁)", "教育资金风险", "中", "教育金规划"])
+            
+            # 父母
+            parents = safe_get(family, "parents", default={})
+            if isinstance(parents, dict) and safe_get(parents, "need_support") is True:
+                rows.append(["父母", "被赡养人", "医疗养老风险", "高", "医疗养老保障"])
+            
+            if rows:
+                self._add_uhnwi_table(doc, headers, rows, highlight_column=3)
+
+    def _add_uhnwi_chapter3_asset_isolation(self, doc, stage1, stage2, stage3):
+        """第三章：资产隔离与债务风险"""
+        self._add_uhnwi_heading(doc, "资产隔离与债务风险", level=1, number="03")
+        
+        profile = safe_get(stage1, "client_profile", default={})
+        is_business_owner = safe_get(profile, "is_business_owner") is True
+        
+        if is_business_owner:
+            self._add_uhnwi_paragraph(
+                doc,
+                "作为企业主，您的个人资产与企业资产存在混同风险。一旦企业经营出现问题，"
+                "连带责任可能波及家庭财产。以下是我们识别的关键风险点与隔离策略。",
+                indent=True
+            )
+        else:
+            self._add_uhnwi_paragraph(
+                doc,
+                "资产隔离是保护家庭财富的重要手段，确保特定风险不会波及全部家庭资产。"
+                "以下是针对您家庭情况的资产保护策略建议。",
+                indent=True
+            )
+        
+        # 资产混同风险评估
+        self._add_uhnwi_heading(doc, "资产混同风险评估", level=2)
+        
+        hnw_risk = safe_get(stage2, "hnw_risk_assessment", default={})
+        isolation = safe_get(hnw_risk, "asset_isolation_analysis", default={})
+        
+        if isinstance(isolation, dict) and isolation:
+            severity = safe_get(isolation, "asset_mixing_severity", default="待评估")
+            recommendation = safe_get(isolation, "recommendation", default="")
+            
+            headers = ["评估项目", "当前状态", "风险等级"]
+            rows = [
+                ["资产混同程度", severity, "高" if "高" in str(severity) or "严重" in str(severity) else "中"],
+            ]
+            self._add_uhnwi_table(doc, headers, rows, highlight_column=2)
+            
+            if recommendation and recommendation != "—":
+                self._add_uhnwi_paragraph(doc, recommendation, bold_prefix="建议措施：")
+        
+        # 隔离策略建议
+        self._add_uhnwi_heading(doc, "隔离策略建议", level=2)
+        
+        isolation_strategy = safe_get(stage3, "asset_isolation_strategy", default={})
+        if isinstance(isolation_strategy, dict) and isolation_strategy.get("applicable") is True:
+            # 企业与个人分离
+            ent_sep = safe_get(isolation_strategy, "enterprise_personal_separation", default={})
+            if isinstance(ent_sep, dict) and ent_sep.get("applicable") is True:
+                steps = safe_get(ent_sep, "separation_steps", default=[])
+                if isinstance(steps, list) and steps:
+                    for i, step in enumerate(steps[:5], 1):
+                        self._add_uhnwi_paragraph(doc, str(step), bold_prefix=f"步骤{i}：")
+            
+            # 保险防火墙
+            ins_firewall = safe_get(isolation_strategy, "insurance_firewall", default={})
+            if isinstance(ins_firewall, dict):
+                strategy = safe_get(ins_firewall, "strategy")
+                if strategy and strategy != "—":
+                    self._add_uhnwi_paragraph(doc, strategy, bold_prefix="保险防火墙：")
+        else:
+            # 提供通用建议
+            self._add_uhnwi_paragraph(doc, "建立独立的家庭保障账户，与经营性资产分开管理", bold_prefix="策略1：")
+            self._add_uhnwi_paragraph(doc, "通过保险金信托实现保险理赔金的独立保护", bold_prefix="策略2：")
+            self._add_uhnwi_paragraph(doc, "考虑家族信托架构，实现资产的法律隔离", bold_prefix="策略3：")
+
+    def _add_uhnwi_chapter4_succession_planning(self, doc, stage1, stage2, stage3):
+        """第四章：传承规划策略"""
+        self._add_uhnwi_heading(doc, "传承规划策略", level=1, number="04")
+        
+        self._add_uhnwi_paragraph(
+            doc,
+            "财富传承不仅是资产的转移，更是家族价值观与治理智慧的延续。"
+            "以下规划旨在确保财富在代际间有序、安全地传递。",
+            indent=True
+        )
+        
+        # 传承风险评估
+        self._add_uhnwi_heading(doc, "传承风险评估", level=2)
+        
+        hnw_risk = safe_get(stage2, "hnw_risk_assessment", default={})
+        inheritance = safe_get(hnw_risk, "inheritance_risk_analysis", default={})
+        
+        if isinstance(inheritance, dict) and inheritance:
+            headers = ["风险类型", "当前状态", "风险等级"]
+            rows = []
+            
+            gen_loss = safe_get(inheritance, "generation_loss_risk", default="待评估")
+            maturity = safe_get(inheritance, "inheritance_planning_maturity", default="待评估")
+            
+            rows.append(["代际流失风险", str(gen_loss), "高" if "高" in str(gen_loss) else "中"])
+            rows.append(["传承规划成熟度", str(maturity), "低" if "低" in str(maturity) or "无" in str(maturity) else "中"])
+            
+            self._add_uhnwi_table(doc, headers, rows, highlight_column=2)
+        
+        # 信托规划建议
+        trust = safe_get(stage3, "trust_planning", default={})
+        if isinstance(trust, dict) and trust.get("applicable") is True:
+            self._add_uhnwi_heading(doc, "信托架构建议", level=2)
+            
+            # 保险金信托
+            ins_trust = safe_get(trust, "insurance_trust_plan", default={})
+            if isinstance(ins_trust, dict) and ins_trust.get("applicable") is True:
+                purpose = safe_get(ins_trust, "purpose", default="")
+                if purpose and purpose != "—":
+                    self._add_uhnwi_paragraph(doc, purpose, bold_prefix="保险金信托：")
+                
+                beneficiary = safe_get(ins_trust, "beneficiary_arrangement")
+                if beneficiary and beneficiary != "—":
+                    self._add_uhnwi_paragraph(doc, beneficiary, bold_prefix="受益人安排：")
+            
+            # 家族信托
+            fam_trust = safe_get(trust, "family_trust_plan", default={})
+            if isinstance(fam_trust, dict) and fam_trust.get("applicable") is True:
+                purpose = safe_get(fam_trust, "purpose", default="")
+                scale = safe_get(fam_trust, "recommended_scale", default="")
+                if purpose and purpose != "—":
+                    self._add_uhnwi_paragraph(doc, f"{purpose}（建议规模：{scale}万元）", bold_prefix="家族信托：")
+        
+        # 婚姻财产保护
+        inheritance_plan = safe_get(stage3, "inheritance_planning", default={})
+        marriage = safe_get(inheritance_plan, "marriage_risk_mitigation", default={})
+        if isinstance(marriage, dict) and marriage.get("applicable") is True:
+            self._add_uhnwi_heading(doc, "婚姻财产保护", level=2)
+            
+            risk_desc = safe_get(marriage, "risk_description")
+            if risk_desc and risk_desc != "—":
+                self._add_uhnwi_paragraph(doc, risk_desc, bold_prefix="风险说明：")
+            
+            mitigation = safe_get(marriage, "mitigation_strategies", default=[])
+            if isinstance(mitigation, list) and mitigation:
+                for m in mitigation[:3]:
+                    if isinstance(m, dict):
+                        strategy = safe_get(m, "strategy", default="")
+                        mechanism = safe_get(m, "mechanism", default="")
+                        self._add_uhnwi_paragraph(doc, mechanism, bold_prefix=f"{strategy}：")
+
+    def _add_uhnwi_chapter5_action_plan(self, doc, stage3, family_name):
+        """第五章：30天行动计划"""
+        self._add_uhnwi_heading(doc, "30天行动计划", level=1, number="05")
+        
+        self._add_uhnwi_paragraph(
+            doc,
+            f"以下是为{family_name}制定的30天优先行动清单，按时间节点明确执行任务，确保规划落地。",
+            indent=True
+        )
+        
+        # 构建行动计划表
+        action = safe_get(stage3, "action_plan", default={})
+        immediate = safe_get(action, "immediate", default=[])
+        short_term = safe_get(action, "short_term", default=[])
+        
+        headers = ["时间节点", "行动事项", "负责人", "状态"]
+        rows = []
+        
+        # T+3 天
+        if isinstance(immediate, list) and len(immediate) > 0:
+            first_action = immediate[0] if isinstance(immediate[0], dict) else {}
+            rows.append(["T+3天", safe_get(first_action, "action", default="确认规划方案"), "家主", "待启动"])
+        else:
+            rows.append(["T+3天", "确认规划方案并签署委托书", "家主", "待启动"])
+        
+        # T+7 天
+        if isinstance(immediate, list) and len(immediate) > 1:
+            second_action = immediate[1] if isinstance(immediate[1], dict) else {}
+            rows.append(["T+7天", safe_get(second_action, "action", default="收集资料"), "顾问", "待启动"])
+        else:
+            rows.append(["T+7天", "完成资料收集与核保准备", "顾问", "待启动"])
+        
+        # T+15 天
+        if isinstance(immediate, list) and len(immediate) > 2:
+            third_action = immediate[2] if isinstance(immediate[2], dict) else {}
+            rows.append(["T+15天", safe_get(third_action, "action", default="提交投保"), "顾问", "待启动"])
+        else:
+            rows.append(["T+15天", "提交投保申请/信托设立申请", "顾问", "待启动"])
+        
+        # T+20 天
+        if isinstance(short_term, list) and len(short_term) > 0:
+            fourth_action = short_term[0] if isinstance(short_term[0], dict) else {}
+            rows.append(["T+20天", safe_get(fourth_action, "action", default="核保跟进"), "顾问", "待启动"])
+        else:
+            rows.append(["T+20天", "跟进核保进度/签署信托合同", "顾问", "待启动"])
+        
+        # T+30 天
+        rows.append(["T+30天", "保单/信托生效确认，阶段性复盘", "家主+顾问", "待启动"])
+        
+        self._add_uhnwi_table(doc, headers, rows)
+        
+        # 关键里程碑
+        self._add_uhnwi_heading(doc, "关键里程碑", level=2)
+        
+        milestones = [
+            "第一阶段（T+7）：完成家庭保障缺口的初步填补方案确认",
+            "第二阶段（T+15）：启动核心保障产品的投保流程",
+            "第三阶段（T+30）：基础保障架构搭建完成，进入优化阶段",
+        ]
+        
+        for milestone in milestones:
+            self._add_uhnwi_paragraph(doc, "", bold_prefix=milestone)
+
+    def _add_uhnwi_chapter6_conclusion(self, doc, family_name, agent_info):
+        """第六章：结论与承诺"""
+        self._add_uhnwi_heading(doc, "结论与承诺", level=1, number="06")
+        
+        # 结论
+        self._add_uhnwi_paragraph(
+            doc,
+            f"本规划书为{family_name}的财富安全与传承提供了系统性的诊断与建议。"
+            "我们深知每一个建议都关系到家族的长远利益，因此我们承诺：",
+            indent=True
+        )
+        
+        commitments = [
+            "以家族利益最大化为唯一导向，不受任何第三方利益干扰",
+            "严格保护家族隐私，所有信息仅限授权人员知悉",
+            "提供持续的规划跟踪与优化服务，确保方案与时俱进",
+            "建立紧急响应机制，在家族需要时第一时间提供支持",
+        ]
+        
+        for i, commitment in enumerate(commitments, 1):
+            self._add_uhnwi_paragraph(doc, commitment, bold_prefix=f"{i}. ")
+        
+        doc.add_paragraph()
+        
+        # 签署区
+        self._add_uhnwi_heading(doc, "确认与签署", level=2)
+        
+        p = doc.add_paragraph()
+        run = p.add_run("本人已阅读并理解本规划书的全部内容，同意按照规划方案推进实施。")
+        run.font.size = UHNWI_FONT_SIZE_BODY
+        self._set_uhnwi_run_font(run)
+        
+        doc.add_paragraph()
+        doc.add_paragraph()
+        
+        # 签名栏
+        sign_table = doc.add_table(rows=2, cols=2)
+        sign_table.alignment = WD_TABLE_ALIGNMENT.CENTER
+        
+        cells = sign_table.rows[0].cells
+        cells[0].text = f"委托方签字：_________________"
+        cells[1].text = f"规划顾问签字：_________________"
+        
+        cells = sign_table.rows[1].cells
+        cells[0].text = f"日期：{datetime.now().strftime('%Y年    月    日')}"
+        cells[1].text = f"日期：{datetime.now().strftime('%Y年    月    日')}"
+        
+        for row in sign_table.rows:
+            for cell in row.cells:
+                for para in cell.paragraphs:
+                    para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    for run in para.runs:
+                        run.font.size = Pt(11)
+                        self._set_uhnwi_run_font(run)
+
+    def _add_uhnwi_header_footer(self, doc, family_name):
+        """添加UHNWI报告页眉页脚"""
+        for section in doc.sections:
+            # 页眉
+            header = section.header
+            header_para = header.paragraphs[0] if header.paragraphs else header.add_paragraph()
+            header_para.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            run = header_para.add_run(f"{family_name}·财富安全与传承战略规划书【绝密】")
+            run.font.size = UHNWI_FONT_SIZE_FOOTER
+            run.font.color.rgb = UHNWI_COLOR_GRAY
+            self._set_uhnwi_run_font(run)
+            
+            # 页脚
+            footer = section.footer
+            footer_para = footer.paragraphs[0] if footer.paragraphs else footer.add_paragraph()
+            footer_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            run = footer_para.add_run("本文件包含敏感信息，仅限授权人员查阅 | CONFIDENTIAL")
+            run.font.size = UHNWI_FONT_SIZE_FOOTER
+            run.font.color.rgb = UHNWI_COLOR_GRAY
+            self._set_uhnwi_run_font(run)
+
+    # ==================== 标准报告章节方法 ====================
 
     def _add_table_of_contents(self, doc: Document):
         """添加目录页"""

@@ -1223,11 +1223,43 @@ if st.session_state.analysis_complete:
     # ============================================================
     st.divider()
     st.subheader("📄 导出报告")
+    
+    # 报告风格选择
+    col_style1, col_style2 = st.columns([1, 1])
+    with col_style1:
+        report_style = st.radio(
+            "选择报告风格",
+            options=["standard", "uhnwi"],
+            format_func=lambda x: "📊 标准诊断报告（图表丰富，适合教育沟通）" if x == "standard" else "🔒 UHNWI私密规划书（高端简洁，适合超高净值客户）",
+            index=0,
+            horizontal=False,
+            key="report_style_selector"
+        )
+    
+    with col_style2:
+        if report_style == "uhnwi":
+            st.info("""
+            **UHNWI高端规划书特点：**
+            - 绝密封面，直接坦率的语言风格
+            - 6章精简结构：执行摘要、风险矩阵、资产隔离、传承规划、30天行动计划、承诺
+            - 专业排版：窄边距、深蓝配色、网格表格
+            - 适合800万+净资产的超高净值家庭
+            """)
+        else:
+            st.info("""
+            **标准诊断报告特点：**
+            - 5章完整结构，含16类可视化图表
+            - 详细的风险情景分析与数据对标
+            - 教育性内容，帮助客户理解规划理念
+            - 适合大众高净值客户沟通展示
+            """)
 
     col_export1, col_export2, col_export3 = st.columns([1, 2, 1])
     with col_export2:
-        if st.button("📄 生成专业诊断报告", use_container_width=True, type="primary"):
-            with st.spinner("正在生成专业排版的Word报告（含图表）..."):
+        button_text = "📄 生成专业诊断报告" if report_style == "standard" else "🔒 生成UHNWI私密规划书"
+        if st.button(button_text, use_container_width=True, type="primary"):
+            spinner_text = "正在生成专业排版的Word报告（含图表）..." if report_style == "standard" else "正在生成UHNWI高端私密规划书..."
+            with st.spinner(spinner_text):
                 try:
                     progress_report = st.progress(0)
                     status_report = st.empty()
@@ -1238,10 +1270,10 @@ if st.session_state.analysis_complete:
                     from modules.report_generator import ReportGenerator
                     generator = ReportGenerator()
                     
-                    status_report.text("📈 生成可视化图表...")
+                    status_report.text("📈 生成报告内容...")
                     progress_report.progress(30)
                     
-                    status_report.text("📝 排版报告内容...")
+                    status_report.text("📝 排版报告...")
                     progress_report.progress(60)
                     
                     report_bytes = generator.generate(
@@ -1249,13 +1281,19 @@ if st.session_state.analysis_complete:
                         stage2=st.session_state.stage2_result,
                         stage3=st.session_state.stage3_result,
                         agent_info=st.session_state.get("agent_info"),
+                        report_style=report_style,  # 传递报告风格参数
                     )
                     
                     progress_report.progress(100)
                     status_report.text("✅ 报告生成完成！")
                     
                     st.session_state.report_bytes = report_bytes
-                    st.success("专业诊断报告生成成功！包含16类可视化图表和风险情景分析。")
+                    st.session_state.last_report_style = report_style  # 记录上次生成的报告风格
+                    
+                    if report_style == "uhnwi":
+                        st.success("🔒 UHNWI私密规划书生成成功！专为高净值家庭定制的6章精简版本。")
+                    else:
+                        st.success("📊 专业诊断报告生成成功！包含16类可视化图表和风险情景分析。")
                 except Exception as e:
                     st.error(f"报告生成失败: {e}")
                     import traceback
@@ -1269,10 +1307,16 @@ if st.session_state.analysis_complete:
             if client_name in ("未提及", None, "null"):
                 client_name = "客户"
             from datetime import datetime
-            filename = f"家庭财富健康诊断报告_{client_name}_{datetime.now().strftime('%Y%m%d')}.docx"
+            
+            # 根据报告风格生成不同的文件名
+            last_style = st.session_state.get("last_report_style", "standard")
+            if last_style == "uhnwi":
+                filename = f"{client_name}氏家族_财富安全与传承战略规划书_{datetime.now().strftime('%Y%m%d')}.docx"
+            else:
+                filename = f"家庭财富健康诊断报告_{client_name}_{datetime.now().strftime('%Y%m%d')}.docx"
 
             st.download_button(
-                label="💾 下载专业诊断报告",
+                label="💾 下载报告" if last_style == "standard" else "🔒 下载私密规划书",
                 data=st.session_state.report_bytes,
                 file_name=filename,
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

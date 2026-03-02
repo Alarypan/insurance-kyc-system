@@ -4,22 +4,70 @@
 """
 
 import io
+import os
 from typing import Dict, List, Optional, Any
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.patches import FancyBboxPatch, Circle, FancyArrowPatch
 import numpy as np
 import platform
+import matplotlib.font_manager as fm
 
-# 配置中文楷体字体
-if platform.system() == 'Darwin':  # macOS
-    plt.rcParams['font.sans-serif'] = ['Kaiti SC', 'STKaiti', 'Songti SC', 'Arial Unicode MS']
-elif platform.system() == 'Windows':
-    plt.rcParams['font.sans-serif'] = ['KaiTi', 'SimKai', 'SimHei', 'Microsoft YaHei']
-else:  # Linux
-    plt.rcParams['font.sans-serif'] = ['WenQuanYi Micro Hei', 'Noto Sans CJK SC']
-plt.rcParams['axes.unicode_minus'] = False
-plt.rcParams['font.size'] = 12  # 全局默认字体大小
+# ========== 中文字体配置（兼容多平台） ==========
+def setup_chinese_font():
+    """设置中文字体，优先使用系统可用字体"""
+    system = platform.system()
+    
+    # 候选字体列表（按优先级排序）
+    if system == 'Darwin':  # macOS
+        font_candidates = [
+            'Heiti SC',      # 黑体-简
+            'STHeiti',       # 华文黑体
+            'PingFang SC',   # 苹方
+            'Kaiti SC',      # 楷体-简
+            'Songti SC',     # 宋体-简
+            'Arial Unicode MS'
+        ]
+    elif system == 'Windows':
+        font_candidates = [
+            'Microsoft YaHei',  # 微软雅黑
+            'SimHei',           # 黑体
+            'SimSun',           # 宋体
+            'KaiTi',            # 楷体
+        ]
+    else:  # Linux (Streamlit Cloud)
+        font_candidates = [
+            'Noto Sans CJK SC',      # Google Noto字体
+            'Noto Sans CJK',
+            'WenQuanYi Micro Hei',   # 文泉驿微米黑
+            'WenQuanYi Zen Hei',     # 文泉驿正黑
+            'Droid Sans Fallback',   # Android字体
+            'DejaVu Sans',           # 通用回退字体
+        ]
+    
+    # 获取系统可用字体
+    available_fonts = set([f.name for f in fm.fontManager.ttflist])
+    
+    # 查找第一个可用的字体
+    selected_font = None
+    for font in font_candidates:
+        if font in available_fonts:
+            selected_font = font
+            break
+    
+    if selected_font:
+        plt.rcParams['font.sans-serif'] = [selected_font] + font_candidates
+    else:
+        # 如果没有找到中文字体，使用回退方案
+        plt.rcParams['font.sans-serif'] = font_candidates + ['DejaVu Sans', 'sans-serif']
+    
+    plt.rcParams['axes.unicode_minus'] = False
+    plt.rcParams['font.size'] = 12
+    
+    return selected_font
+
+# 执行字体设置
+SELECTED_FONT = setup_chinese_font()
 
 # 配色方案
 COLORS = {
