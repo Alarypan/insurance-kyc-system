@@ -133,6 +133,85 @@ def run_async(coro):
         loop.close()
 
 
+def save_feedback(feedback_data: dict):
+    """保存反馈数据到本地JSON文件"""
+    import json
+    from pathlib import Path
+    from datetime import datetime
+    
+    feedback_dir = Path(__file__).parent / "feedback_data"
+    feedback_dir.mkdir(exist_ok=True)
+    
+    date_str = datetime.now().strftime("%Y%m%d")
+    feedback_file = feedback_dir / f"feedback_{date_str}.json"
+    
+    existing_data = []
+    if feedback_file.exists():
+        try:
+            with open(feedback_file, "r", encoding="utf-8") as f:
+                existing_data = json.load(f)
+        except:
+            existing_data = []
+    
+    existing_data.append(feedback_data)
+    
+    with open(feedback_file, "w", encoding="utf-8") as f:
+        json.dump(existing_data, f, ensure_ascii=False, indent=2)
+
+
+def render_feedback_form():
+    """渲染测试反馈表单"""
+    st.markdown("感谢您参与测试！您的反馈对我们非常重要。")
+    
+    with st.form("feedback_form", clear_on_submit=True):
+        col1, col2 = st.columns(2)
+        with col1:
+            tester_name = st.text_input("您的姓名/昵称（可选）", placeholder="方便我们联系您")
+        with col2:
+            tester_role = st.selectbox(
+                "您的角色",
+                ["保险代理人", "理财顾问", "银行客户经理", "保险公司内勤", "其他"]
+            )
+        
+        st.markdown("---")
+        st.markdown("**功能体验评分**（1-5分，5分最高）")
+        col_r1, col_r2 = st.columns(2)
+        with col_r1:
+            score_ease = st.slider("易用性", 1, 5, 3, help="操作是否简单直观")
+            score_speed = st.slider("响应速度", 1, 5, 3, help="分析和生成报告的速度")
+        with col_r2:
+            score_quality = st.slider("报告质量", 1, 5, 3, help="生成报告的专业度和实用性")
+            score_overall = st.slider("整体满意度", 1, 5, 3, help="综合使用体验")
+        
+        st.markdown("---")
+        most_useful = st.text_area("您认为最有价值的功能是什么？", placeholder="例如：三阶段分析、风险图表、报告模板...", height=80)
+        needs_improvement = st.text_area("您认为最需要改进的地方是什么？", placeholder="功能、界面、速度、报告内容等任何方面...", height=80)
+        feature_request = st.text_area("您希望增加哪些功能？", placeholder="例如：客户管理、历史记录、团队协作...", height=80)
+        other_feedback = st.text_area("其他建议或反馈", placeholder="任何您想告诉我们的...", height=80)
+        
+        submitted = st.form_submit_button("📤 提交反馈", use_container_width=True, type="primary")
+        
+        if submitted:
+            feedback_data = {
+                "timestamp": __import__("datetime").datetime.now().isoformat(),
+                "tester_name": tester_name,
+                "tester_role": tester_role,
+                "scores": {
+                    "ease_of_use": score_ease,
+                    "speed": score_speed,
+                    "report_quality": score_quality,
+                    "overall": score_overall
+                },
+                "most_useful": most_useful,
+                "needs_improvement": needs_improvement,
+                "feature_request": feature_request,
+                "other_feedback": other_feedback
+            }
+            save_feedback(feedback_data)
+            st.success("🎉 感谢您的反馈！您的意见将帮助我们做得更好。")
+            st.balloons()
+
+
 # ============================================================
 # 页面头部
 # ============================================================
@@ -1206,125 +1285,4 @@ if st.session_state.analysis_complete:
     st.divider()
     with st.expander("💬 测试反馈（帮助我们改进产品）", expanded=False):
         render_feedback_form()
-
-
-def render_feedback_form():
-    """渲染测试反馈表单"""
-    st.markdown("""
-    <style>
-        .feedback-header {
-            color: #003366;
-            font-size: 1.1rem;
-            margin-bottom: 0.5rem;
-        }
-    </style>
-    """, unsafe_allow_html=True)
-    
-    st.markdown("感谢您参与测试！您的反馈对我们非常重要。")
-    
-    with st.form("feedback_form", clear_on_submit=True):
-        # 基本信息
-        col1, col2 = st.columns(2)
-        with col1:
-            tester_name = st.text_input("您的姓名/昵称（可选）", placeholder="方便我们联系您")
-        with col2:
-            tester_role = st.selectbox(
-                "您的角色",
-                ["保险代理人", "理财顾问", "银行客户经理", "保险公司内勤", "其他"]
-            )
-        
-        st.markdown("---")
-        
-        # 功能评分
-        st.markdown("**功能体验评分**（1-5分，5分最高）")
-        col_r1, col_r2 = st.columns(2)
-        with col_r1:
-            score_ease = st.slider("易用性", 1, 5, 3, help="操作是否简单直观")
-            score_speed = st.slider("响应速度", 1, 5, 3, help="分析和生成报告的速度")
-        with col_r2:
-            score_quality = st.slider("报告质量", 1, 5, 3, help="生成报告的专业度和实用性")
-            score_overall = st.slider("整体满意度", 1, 5, 3, help="综合使用体验")
-        
-        st.markdown("---")
-        
-        # 开放式问题
-        most_useful = st.text_area(
-            "您认为最有价值的功能是什么？",
-            placeholder="例如：三阶段分析、风险图表、报告模板...",
-            height=80
-        )
-        
-        needs_improvement = st.text_area(
-            "您认为最需要改进的地方是什么？",
-            placeholder="功能、界面、速度、报告内容等任何方面...",
-            height=80
-        )
-        
-        feature_request = st.text_area(
-            "您希望增加哪些功能？",
-            placeholder="例如：客户管理、历史记录、团队协作...",
-            height=80
-        )
-        
-        other_feedback = st.text_area(
-            "其他建议或反馈",
-            placeholder="任何您想告诉我们的...",
-            height=80
-        )
-        
-        # 提交按钮
-        submitted = st.form_submit_button("📤 提交反馈", use_container_width=True, type="primary")
-        
-        if submitted:
-            # 收集反馈数据
-            feedback_data = {
-                "timestamp": __import__("datetime").datetime.now().isoformat(),
-                "tester_name": tester_name,
-                "tester_role": tester_role,
-                "scores": {
-                    "ease_of_use": score_ease,
-                    "speed": score_speed,
-                    "report_quality": score_quality,
-                    "overall": score_overall
-                },
-                "most_useful": most_useful,
-                "needs_improvement": needs_improvement,
-                "feature_request": feature_request,
-                "other_feedback": other_feedback
-            }
-            
-            # 保存到本地文件（后续可改为云端存储）
-            save_feedback(feedback_data)
-            st.success("🎉 感谢您的反馈！您的意见将帮助我们做得更好。")
-            st.balloons()
-
-
-def save_feedback(feedback_data: dict):
-    """保存反馈数据到本地JSON文件"""
-    import json
-    from pathlib import Path
-    from datetime import datetime
-    
-    feedback_dir = Path(__file__).parent / "feedback_data"
-    feedback_dir.mkdir(exist_ok=True)
-    
-    # 按日期分文件存储
-    date_str = datetime.now().strftime("%Y%m%d")
-    feedback_file = feedback_dir / f"feedback_{date_str}.json"
-    
-    # 读取现有数据
-    existing_data = []
-    if feedback_file.exists():
-        try:
-            with open(feedback_file, "r", encoding="utf-8") as f:
-                existing_data = json.load(f)
-        except:
-            existing_data = []
-    
-    # 追加新反馈
-    existing_data.append(feedback_data)
-    
-    # 保存
-    with open(feedback_file, "w", encoding="utf-8") as f:
-        json.dump(existing_data, f, ensure_ascii=False, indent=2)
 
